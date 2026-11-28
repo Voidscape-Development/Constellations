@@ -133,85 +133,6 @@ coordinate system rather than being warped into place afterwards.
 | **Smoke Scale** / **Smoke Softness** | Size and edge width of the tendrils the incoming scene comes back through. |
 | **Swirl the scenes into the vortex** | Off by default. Screws the outgoing scene down into the centre and unwinds the incoming one back out of it, instead of leaving both flat behind the vortex. The first and last frame are untouched either way. |
 
-## Glass Transition
-
-The outgoing scene is a pane of glass. It cracks from wherever it was struck,
-the break races out to the corners, and then the shards let go.
-
-Unlike the other transitions, this one is not a full screen shader. The pane is a real
-mesh of triangles, cut on the CPU and flown by its vertex shader, because a
-shard that leaves the frame, turns over or sails past the camera is not
-something a fragment shader can work out from the pixel it lands on. The shards
-are drawn back to front, which is enough: falling glass is flat planes that
-never intersect.
-
-### Break styles
-
-| Style | What it does |
-| --- | --- |
-| **Window Break** | The shards let go and fall away under gravity, with a push outwards from the impact. The classic broken window. |
-| **Blow Outward** | The shards blast away from the impact and past the camera, growing as they pass it. |
-| **Crack Wipe** | Nothing moves. The cracks spread and the incoming scene arrives shard by shard behind the front, the cracks fading with the scene they belonged to. |
-| **Shatter Out, Assemble In** | Two breaks crossing: the outgoing scene leaves as shards while the incoming one flies in as shards and lands, the last of them seating exactly on the final frame. The scene behind is held down so a shard that has not landed yet reads as missing. |
-
-### Crack patterns
-
-| Pattern | What it is |
-| --- | --- |
-| **Spiderweb** | Radial spokes crossed by concentric rings, spaced geometrically so the shards grow as they get further from the impact — fine splintering where it was struck, big slabs out at the edges. Both fall out of the one ratio. |
-| **Voronoi** | The cells of a jittered lattice of seeds: irregular angular shards with no focal point. The same construction as the `Shatter` tile shape, resolved into real polygons rather than sampled per pixel. |
-| **Cracked Ice** | The canvas cut by straight cracks, each piece split again until the pieces are down to size. No lattice, so the shards come out in a wide range of sizes and long splinters appear on their own. The cuts are steered by the impact, so the break still reads as having a source. |
-
-Whichever pattern is picked, the shards are an exact partition of the canvas:
-every pixel belongs to one shard and no pixel belongs to two. Every cell is
-built by cutting a convex region with half planes, and two cells that share a
-cut share the line it was computed from, so there is no gap for the incoming
-scene to show through before the shards have moved.
-
-### Timing
-
-The transition runs in three phases, and every shard's flight fits inside it:
-
-1. **Crack** — the front races out from the impact. The break is sized to the
-   furthest corner as seen from wherever the pane was struck, so the whole pane
-   is cracked by the end of this phase even with the impact pushed outside the
-   frame.
-2. **Hold** — the cracked pane sits still, long enough to read.
-3. **Flight** — the shards let go, nearest the impact first. The window each
-   one gets runs from wherever it starts to the end of the transition, so the
-   last shard to let go still finishes exactly on the final frame.
-
-**Crack Easing** shapes the order the shards crack in, not the transition clock,
-so the crack front can accelerate away and settle while the shards themselves
-still fall at a steady rate — the same distinction the tiling transition makes.
-
-### Settings
-
-| Setting | What it does |
-| --- | --- |
-| **Preset** | A whole look in one pick: break style, crack pattern, timing, motion and glass finish together. Changing any of them afterwards puts this back to Custom. |
-| **Shard Size** | In pixels at your canvas resolution. There is a ceiling on the shard count, so on a large canvas a very small size stops getting smaller rather than building a mesh too big to draw — it gives fewer, larger shards, never a partial break. |
-| **Break Seed** | Which break you get, without changing anything about how it looks. The same seed always gives the same break, so a transition plays the same way every time. |
-| **Impact Centre X/Y** | Where the pane is struck. Can be pushed outside the frame (−50% to 150%); the break is always sized to the furthest corner from wherever it sits. |
-| **Crack Spread** / **Hold** | The phase split, as shares of the transition. The hold is held above zero so the break is always readable before it comes apart. |
-| **Gravity Direction** / **Gravity** | Which way the shards fall and how hard. 0° pulls to the right, 90° straight down, matching the tiling transition's angle convention. |
-| **Throw** | How hard the shards are pushed away from the impact as they let go. It is an impulse and gravity is an acceleration, so one is linear in the flight and the other goes with its square — that is the whole of the ballistics. |
-| **Spin** | Turns a shard makes over its whole flight. Each takes its own axis and direction, so they tumble rather than rotating together. |
-| **Scatter** | Blends the ordered break towards a shuffle: shards stop letting go in step with the crack front and stop flying straight out along their own radius. |
-| **Flat shards** | Keeps the shards in the screen plane instead of tumbling through it. Cleaner and more graphic, and it also means they no longer have to be depth sorted each frame. |
-| **Crack Colour** | Lights the cracks, the bevel along each cut edge, and the glint. |
-| **Crack Width** / **Crack Glow** | The hairline along each cut, and how hard it burns as it forms. The flash travels with the crack front rather than lighting the whole break at once. |
-| **Edge Light** / **Edge Light Width** | The lit bevel that gives the shards thickness. A shard caught at a glancing angle picks up more of it, the way a real one does as it turns over. |
-| **Refraction** | How far the scene is bent near a shard's edges, as though seen through a thick broken pane. Measured in pixels at the very edge, falling to nothing in the middle. |
-| **Shard Variation** | Randomly lightens and darkens each shard, so the break reads as many pieces of glass rather than one image cut up. |
-| **Glint** | A highlight sweeping across the pane as it breaks. It tracks where each shard started rather than where it has flown to, so it reads as one light crossing a sheet of glass. |
-
-Every one of the glass looks is gated on the crack front, which is what makes
-the first frame of the transition the outgoing scene exactly — no seams between
-shards, no rim light, no tint — and the last frame the incoming scene the same
-way, by the shards having either faded out or landed.
-
-
 ## Matte Cutout Transition
 
 A single shape cuts the outgoing scene away to the incoming one: an iris wipe
@@ -289,119 +210,6 @@ glow, so neither leaves anything on the first or last frame.
 the shape, motion and bands together. Editing any of them afterwards puts the
 list back to Custom; the centre and the mask image are left alone.
 
-## Portal Transition
-
-A portal is shot open over the outgoing scene with the incoming one showing
-through it, holds, and grows until it has swallowed the canvas.
-
-1. **Open** — the oval pops open from a point, overshooting slightly and
-   settling. With **Spiral open** on, its inside is a swirl of the portal's
-   energy that clears from the centre outwards to let the incoming scene
-   through.
-2. **Hold** — the portal sits open, its rim burning and throwing sparks.
-3. **Grow** — it grows until the rim is past the furthest corner, sized from
-   wherever the centre is.
-
-Everything hangs off the signed distance from the oval's edge. Outside, the
-outgoing scene ripples under the rim's light; inside, the incoming scene bulges
-as though seen through a lens near the edge; on the edge, the rim is a band of
-light whose width the noise keeps moving, crawling round the oval so it burns
-rather than sitting still.
-
-### Settings
-
-| Setting | What it does |
-| --- | --- |
-| **Preset** | **Blue Portal**, **Orange Portal**, **Quick Shot** or **Slow Reveal**. Editing any setting afterwards puts this back to Custom. |
-| **Portal Colour** | Blue, Orange, or Custom with a colour picker of its own. The hot core of the rim is the colour most of the way to white, the way both stock portals are built. |
-| **Centre X/Y** | Where the portal opens, −50% to 150%. |
-| **Portal Width** / **Portal Size** | The oval's width over its height, and its open height as a share of the canvas height. |
-| **Open** / **Hold** | The phase split, as shares of the transition. The two together stop at 90% so the grow always has time. |
-| **Spiral open** | The swirling energy inside the opening portal. Off shows the incoming scene through it at once. |
-| **Rim Width**, **Glow**, **Glow Reach** | The rim band, the brightness of all the light, and how far it reaches out over the outgoing scene. |
-| **Rim Swirl** | How far the burning pattern crawls round the rim over the transition. |
-| **Sparks** | Sparks thrown off the rim. They die away as the portal grows. |
-| **Distortion** | How far the scenes are bent near the rim, in pixels. 0 leaves both flat. |
-
-Every width scales with the portal while it opens, so a portal a few pixels
-across is not all rim. The first frame has no portal at all, and on the last it
-has grown past the furthest corner by more than anything the edge reaches in, so
-both ends are exactly one scene.
-
-## Ink Bleed Transition
-
-Ink spreads from one or more drops, its front torn into tendrils by noise. The
-wet edge is darker and stains the outgoing scene just ahead of it, and the
-incoming scene shows through behind the ink.
-
-| Setting | What it does |
-| --- | --- |
-| **Drops** / **First Drop X/Y** / **Seed** | How many drops, where the first one lands (−50% to 150%), and the seed that places the rest and tears the tendrils. |
-| **Flood** | The ink floods the whole canvas first, then the incoming scene bleeds back through it. |
-| **Easing** | How the front moves over the transition. |
-| **Roughness** / **Tendril Scale** | How far the front is torn, and the size of the tendrils. |
-| **Ink Edge** / **Wet Edge** | The width of the band of ink, and how dark its front is and how strongly it stains ahead. |
-| **Ink Color** / **Palette** | The ink, or a palette's Color 1. |
-
-The drops all spread at the same speed. The plugin bounds how far any pixel can
-be from its nearest drop (`src/ink-math.h`, unit tested), and the front runs
-from short of the closest pixel, halo included, to past the furthest one. That
-keeps the first and last frames exactly one scene.
-
-## Pixel Sort / Glitch Transition
-
-The scenes swap block by block under a burst of corruption that peaks halfway
-through.
-
-| Setting | What it does |
-| --- | --- |
-| **Style** | Pixel sort, digital glitch, or both. |
-| **Intensity** / **Block Size** | How strong the burst is, and the size of the blocks that swap, jump and slip. |
-| **Sort Direction** / **Sort Threshold** / **Sort Length** | Rows (or columns) of pixels brighter than the threshold smear out as though sorted, up to this share of the canvas. |
-| **Channel Split** | How far the red and blue channels separate at the peak. |
-| **Glitch Tint** / **Tint Color** / **Palette** | A flash of color over the displaced blocks, taken from a palette's Color 1 if one is chosen. |
-| **Seed** | Which glitch you get. |
-
-The envelope that scales every effect is zero on the first and last frame, and
-the swap threshold runs from 0 to 1, so both ends are exactly one scene.
-
-## Liquid Ripple Transition
-
-A drop lands and a ring front runs out from it. The incoming scene fills in
-behind the front, and the rings riding on it refract both scenes and catch a
-highlight.
-
-| Setting | What it does |
-| --- | --- |
-| **Drop X/Y** | Where the drop lands, −50% to 150%. |
-| **Easing** | How the front moves over the transition. |
-| **Wavelength** / **Refraction** | The spacing of the rings, and how far they bend the picture at their crests. |
-| **Ring Fade** | How far ahead of and behind the front the rings reach before they die out. |
-| **Front Softness** | The width of the blend between the scenes at the front. |
-| **Highlight** / **Highlight Color** / **Palette** | The sheen on the ring crests, taken from a palette's Color 1 if one is chosen. |
-
-The front runs from short of the drop to past the furthest corner, and the
-rings are scaled by an envelope that is zero on the first and last frame, so
-both ends are exactly one scene.
-
-## Black Hole Transition
-
-A singularity opens on the outgoing scene, lensing and swirling it in around a
-glowing photon ring until its horizon has swallowed the canvas. The incoming
-scene is then thrown back out the same way.
-
-| Setting | What it does |
-| --- | --- |
-| **Singularity X/Y** | Where the hole opens, −50% to 150%. |
-| **Lensing** | How hard the picture is pulled in round the horizon. Above 100% the picture near the hole flips over into an Einstein ring. |
-| **Swirl (turns)** | How far the picture winds round the hole at its strongest; negative turns the other way. |
-| **Photon Ring Glow** / **Glow Color** / **Palette** | The ring of light just outside the horizon, taken from a palette's Color 1 if one is chosen. |
-| **Horizon Color** | The inside of the hole. |
-
-The horizon's radius is zero on the first and last frame and every effect
-scales with it. At the midpoint, where the scenes swap, it reaches past every
-corner, so the swap is never seen.
-
 ## Text Crawl Transition
 
 The canvas is cut into rows, and a ticker bar carrying your text slides along
@@ -473,29 +281,12 @@ comes back exactly as it went in, a mix never invents a colour outside the two
 entries it sits between, and both core sliders land on the values the look was
 tuned at when left at their defaults.
 
-`tests/test-portal.cpp` checks that the first frame has no portal and the last
-has every pixel past the shader's early exit to the untouched incoming scene,
-and that the size is continuous across the phases, with a pop that overshoots
-only a little.
-
-`tests/test-mirrors.cpp` covers the two pieces of shader math the plugin needs on
-the CPU as well, so they exist in C too: the matte field, which the plugin
-samples along the canvas edge to find the front's range, and the glass shard
-motion, which it evaluates every frame to draw the shards back to front. It
-holds each C copy to its shader over every shape and style.
+`tests/test-mirrors.cpp` covers the shader math the plugin needs on the CPU as
+well, so it exists in C too: the matte field, which the plugin samples along the
+canvas edge to find the front's range. It holds the C copy to its shader over
+every shape.
 
 ### Testing the C
-
-`tests/test-glass.c` links `src/glass-mesh.c`, because the glass transition
-builds its shards in C. It checks the two properties the transition rests on —
-that the shards are an exact partition of the canvas for every pattern, shard
-size and impact point, including impacts outside the frame, and that every
-shard's flight fits inside the transition, seated and opaque on the first frame
-and finished on the last. It also checks that the seam bleed only ever grows a
-shard, that every cell is convex with its centroid inside it (the shards are
-drawn as a fan from that point), that the shard ceiling gives fewer larger
-shards rather than a partial break, and that the same settings always give the
-same break.
 
 `tests/test-matte.c` links `src/matte-math.c`, which holds the geometry and the
 clock the plugin builds the matte cutout's uniforms from. It checks that both
@@ -531,15 +322,8 @@ and direction. It paints the outgoing scene red, the incoming scene blue and
 the tiles green, so anything else on screen — most importantly a black pixel —
 means a gap or a bad sample.
 
-`tests/glass-check.c` is the same idea for the glass transition, which needs its
-own because it draws a mesh rather than a sprite. It builds the real shards,
-uploads them and renders every break style and crack pattern. A vertex layout
-that does not match what the shader declares, a triangle wound the wrong way, a
-seam the bleed fails to close, or a first frame that is not quite the outgoing
-scene all show up here and nowhere else.
-
-`tests/matte-check.c`, `tests/portal-check.c` and `tests/vortex-check.c` render the
-other three effects: both ends exact, and nothing missing in between. The matte
+`tests/matte-check.c` and `tests/vortex-check.c` render the
+other two effects: both ends exact, and nothing missing in between. The matte
 check also renders each shape with hard edges mid-transition and compares every
 pixel's scene against `matte_field()` evaluated on the CPU, which holds the
 field's C copy to the compiled shader on a real device. The vortex check holds

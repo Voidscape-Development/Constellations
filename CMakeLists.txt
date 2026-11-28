@@ -53,8 +53,6 @@ target_sources(
     src/pattern-border.c
     src/blueprint-source.c
     src/palette.c
-    src/gen-source.c
-    src/generators.c
     src/mosaic-filter.c
     src/text-tiles-math.c
     src/nanosvg-impl.c
@@ -64,16 +62,8 @@ target_sources(
     src/tiles-transition.c
     src/vortex-math.c
     src/vortex-transition.c
-    src/glass-mesh.c
-    src/glass-transition.c
     src/matte-math.c
     src/matte-transition.c
-    src/portal-math.c
-    src/portal-transition.c
-    src/ink-transition.c
-    src/glitch-transition.c
-    src/ripple-transition.c
-    src/blackhole-transition.c
 )
 
 # Text Tiles lays its text out with Qt, so it is only built with Qt enabled
@@ -114,12 +104,9 @@ if(ENABLE_GPU_TESTS)
     endif()
   endfunction()
 
-  # Sprite effects, each with uniforms and a schedule from its own math. The
-  # glass transition draws a mesh rather than a full screen sprite, so its
-  # check builds the shards with glass-mesh.c.
+  # Sprite effects, each with uniforms and a schedule from its own math.
   add_gpu_check(gpu-check tests/gpu-check.c src/tiles-math.c)
-  add_gpu_check(glass-check tests/glass-check.c src/glass-mesh.c)
-  foreach(check IN ITEMS matte portal vortex)
+  foreach(check IN ITEMS matte vortex)
     add_gpu_check(${check}-check tests/${check}-check.c src/${check}-math.c)
   endforeach()
 
@@ -128,7 +115,7 @@ if(ENABLE_GPU_TESTS)
   foreach(
     effect
     IN
-    ITEMS tiles glass matte portal vortex
+    ITEMS tiles matte vortex
   )
     if(effect STREQUAL "tiles")
       set(exe gpu)

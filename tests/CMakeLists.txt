@@ -42,19 +42,16 @@ endfunction()
 
 add_shader_test(test-tiling test-tiling.cpp ../src/tiles-math.c)
 add_shader_test(test-vortex test-vortex.cpp ../src/vortex-math.c)
-add_shader_test(test-portal test-portal.cpp ../src/portal-math.c)
 
-# The matte field and the shard motion are needed on the CPU as well, by the
-# plugin itself, so they exist in C too; this holds each to its shader.
-add_shader_test(test-mirrors test-mirrors.cpp ../src/matte-math.c ../src/glass-mesh.c)
+# The matte field is needed on the CPU as well, by the plugin itself, so it
+# exists in C too; this holds it to its shader.
+add_shader_test(test-mirrors test-mirrors.cpp ../src/matte-math.c)
 
-# The glass transition builds its shards in C rather than in a shader, and the
-# matte transition its clock and its range, so these link that code directly.
-add_transition_test(test-glass test-glass.c ../src/glass-mesh.c)
+# The matte transition builds its clock and its range in C, so this links that
+# code directly.
 add_transition_test(test-matte test-matte.c ../src/matte-math.c)
 
-# The palette's time-of-day drift and the ink transition's schedule are
-# header-only and need no OBS SDK.
+# The palette's time-of-day drift is header-only and needs no OBS SDK.
 add_executable(test-palette test-palette.c)
 target_include_directories(test-palette PRIVATE ../src)
 target_compile_options(test-palette PRIVATE $<$<NOT:$<C_COMPILER_ID:MSVC>>:-Wall -Wextra -Werror>)

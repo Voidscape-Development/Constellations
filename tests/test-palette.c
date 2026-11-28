@@ -1,6 +1,6 @@
 /*
- * Checks for the palette's time-of-day drift (src/palette-math.h) and the ink
- * transition's schedule (src/ink-math.h), neither of which needs libobs.
+ * Checks for the palette's time-of-day drift (src/palette-math.h), which needs
+ * no libobs.
  */
 
 #include <math.h>
@@ -8,7 +8,6 @@
 #include <stdlib.h>
 
 #include "palette-math.h"
-#include "ink-math.h"
 
 static int failures;
 
@@ -49,44 +48,9 @@ static void check_day_weight(void)
 	CHECK(cpal_mix(0xFF000000, 0xFF0000FF, 0.5f) == 0xFF000080, "mix is not channel by channel");
 }
 
-static void check_ink(void)
-{
-	const float w = 640.0f, h = 360.0f;
-	srand(5);
-	for (int trial = 0; trial < 200; ++trial) {
-		float xy[INK_MAX_DROPS * 2];
-		int count = 1 + trial % INK_MAX_DROPS;
-		for (int k = 0; k < count * 2; ++k)
-			xy[k] = ((float)rand() / RAND_MAX * 2.0f - 0.5f) * (k % 2 ? h : w);
-
-		/* the bound holds on a grid much finer than the one it samples */
-		float reach = ink_reach(xy, count, w, h), worst = 0.0f;
-		for (float y = 0.0f; y <= h; y += 2.0f)
-			for (float x = 0.0f; x <= w; x += 2.0f) {
-				float near = 1e30f;
-				for (int k = 0; k < count; ++k)
-					near = fminf(near, hypotf(x - xy[2 * k], y - xy[2 * k + 1]));
-				worst = fmaxf(worst, near);
-			}
-		CHECK(worst <= reach, "trial %d: a pixel %.2f from its drop is past the reach %.2f", trial, worst,
-		      reach);
-
-		/* the field is d / reach + rough / 4 * n with n in -1..1; the first
-		 * front leaves every pixel (and its halo) untouched and the last
-		 * leaves every pixel behind the ink */
-		float rough = (float)(trial % 5) / 4.0f, edge = 40.0f / reach, aa = 1.5f / reach;
-		float lo = ink_front(0.0f, rough, edge, aa), hi = ink_front(1.0f, rough, edge, aa);
-		CHECK(-0.25f * rough - lo >= edge + aa, "trial %d: the first frame shows the halo", trial);
-		CHECK(hi - edge - (1.0f + 0.25f * rough) >= aa, "trial %d: the last frame shows ink", trial);
-	}
-	for (int e = 0; e < 3; ++e)
-		CHECK(ink_ease(e, 0.0f) == 0.0f && ink_ease(e, 1.0f) == 1.0f, "easing %d does not span 0..1", e);
-}
-
 int main(void)
 {
 	check_day_weight();
-	check_ink();
 	if (failures)
 		fprintf(stderr, "%d failures\n", failures);
 	return failures ? 1 : 0;
