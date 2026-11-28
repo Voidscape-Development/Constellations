@@ -544,11 +544,9 @@ static void check_matte_images(const char *mask_path)
 int main(int argc, char **argv)
 {
 	static const char *ids[] = {
-		"voidscape_tiles_transition",
-		"voidscape_vortex_transition",
-		"voidscape_matte_transition",
+		"voidscape_tiles_transition",      "voidscape_vortex_transition",     "voidscape_matte_transition",
 #ifdef CONSTELLATIONS_HAS_QT
-		"constellations_crawl_transition",     "constellations_cover_transition",
+		"constellations_crawl_transition", "constellations_cover_transition",
 #endif
 	};
 	static const struct preset_case presets[] = {
