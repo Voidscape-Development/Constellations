@@ -112,11 +112,7 @@ if(ENABLE_GPU_TESTS)
 
   # Each check renders the effect of the same name, but for the tiling one,
   # which was the first and is called gpu-check.
-  foreach(
-    effect
-    IN
-    ITEMS tiles matte vortex
-  )
+  foreach(effect IN ITEMS tiles matte vortex)
     if(effect STREQUAL "tiles")
       set(exe gpu)
     else()
