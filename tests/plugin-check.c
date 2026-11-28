@@ -338,42 +338,6 @@ static void check_presets(const struct preset_case *pc)
 /* matte mask images                                                  */
 /* ------------------------------------------------------------------ */
 
-/* A 64x64 BMP: a white square on black, which as a silhouette is a square and
- * as a luma wipe changes the middle last. */
-/* Ink with flood on passes through solid ink at the midpoint. */
-static void check_ink_flood(void)
-{
-	obs_data_t *settings = obs_data_create();
-	obs_source_t *transition;
-
-	obs_data_set_bool(settings, "flood", true);
-	obs_data_set_int(settings, "drops", 5);
-	transition = make_transition("constellations_ink_transition", settings);
-	obs_data_release(settings);
-	if (!transition)
-		return;
-	check_ends(transition, "ink with flood");
-	begin(transition);
-	render_at(transition, 0.5f);
-	check(share_of(255, 0, 0) + share_of(0, 0, 255) < 0.01, "ink with flood: the midpoint is not all ink");
-	obs_transition_set(transition, scene_a);
-	obs_source_release(transition);
-}
-
-/* The black hole's horizon has swallowed the whole canvas at the midpoint. */
-static void check_blackhole_swallow(void)
-{
-	obs_source_t *transition = make_transition("constellations_blackhole_transition", NULL);
-
-	if (!transition)
-		return;
-	begin(transition);
-	render_at(transition, 0.5f);
-	check(share_of(0, 0, 0) > 0.99, "black hole: the midpoint is only %.4f horizon", share_of(0, 0, 0));
-	obs_transition_set(transition, scene_a);
-	obs_source_release(transition);
-}
-
 #ifdef CONSTELLATIONS_HAS_QT
 /* Text Cover's lines cover the whole canvas while it holds. */
 static void check_cover_hold(void)
@@ -418,9 +382,10 @@ static void render_source(obs_source_t *source)
 }
 
 /*
- * A starfield takes its background from a palette, and the palette drifts
- * from its day set to its night set by the hour it is previewed at. The
- * stars are sparse, so the background is most of the frame.
+ * A blueprint takes its background from a palette, and the palette drifts
+ * from its day set to its night set by the hour it is previewed at. The grid
+ * is coarse and the grain and vignette are off, so the background is most of
+ * the frame.
  */
 static void check_palette(void)
 {
@@ -439,10 +404,12 @@ static void check_palette(void)
 
 	obs_data_set_int(ss, "width", CW);
 	obs_data_set_int(ss, "height", CH);
-	obs_data_set_double(ss, "density", 40.0);
+	obs_data_set_double(ss, "cell_size", 400.0);
+	obs_data_set_double(ss, "grain", 0.0);
+	obs_data_set_double(ss, "vignette", 0.0);
 	obs_data_set_string(ss, "palette", palette ? obs_source_get_uuid(palette) : "");
-	stars = obs_source_create("constellations_starfield_source", "check stars", ss, NULL);
-	check(stars && obs_obj_get_data(stars), "starfield: could not be created");
+	stars = obs_source_create("constellations_blueprint_source", "check stars", ss, NULL);
+	check(stars && obs_obj_get_data(stars), "blueprint: could not be created");
 
 	if (palette && stars) {
 		render_source(stars);
@@ -467,6 +434,8 @@ static void check_palette(void)
 	obs_data_release(ps);
 }
 
+/* A 64x64 BMP: a white square on black, which as a silhouette is a square and
+ * as a luma wipe changes the middle last. */
 static bool write_mask(const char *path)
 {
 	enum { N = 64 };
@@ -575,19 +544,13 @@ static void check_matte_images(const char *mask_path)
 int main(int argc, char **argv)
 {
 	static const char *ids[] = {
-		"voidscape_tiles_transition",          "voidscape_vortex_transition",
-		"voidscape_glass_transition",          "voidscape_matte_transition",
-		"voidscape_portal_transition",         "constellations_ink_transition",
-		"constellations_glitch_transition",    "constellations_ripple_transition",
-		"constellations_blackhole_transition",
+		"voidscape_tiles_transition",      "voidscape_vortex_transition",     "voidscape_matte_transition",
 #ifdef CONSTELLATIONS_HAS_QT
-		"constellations_crawl_transition",     "constellations_cover_transition",
+		"constellations_crawl_transition", "constellations_cover_transition",
 #endif
 	};
 	static const struct preset_case presets[] = {
-		{"voidscape_glass_transition", "gravity"},
 		{"voidscape_matte_transition", "border"},
-		{"voidscape_portal_transition", "rim"},
 	};
 	struct obs_video_info ovi = {0};
 	obs_module_t *module = NULL;
@@ -650,8 +613,6 @@ int main(int argc, char **argv)
 	for (size_t i = 0; i < sizeof(presets) / sizeof(presets[0]); i++)
 		check_presets(&presets[i]);
 
-	check_ink_flood();
-	check_blackhole_swallow();
 #ifdef CONSTELLATIONS_HAS_QT
 	check_cover_hold();
 #endif

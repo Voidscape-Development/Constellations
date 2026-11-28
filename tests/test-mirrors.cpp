@@ -17,20 +17,14 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 */
 
 /*
- * Two pieces of shader math the plugin also needs on the CPU, while it runs:
+ * Shader math the plugin also needs on the CPU, while it runs: the matte
+ * cutout's field, which the plugin samples along the canvas edge to find the
+ * range the front has to cover (matte_field() in src/matte-math.c).
  *
- *   - the matte cutout's field, which the plugin samples along the canvas edge
- *     to find the range the front has to cover (matte_field() in
- *     src/matte-math.c), and
- *   - the glass transition's shard motion, which the plugin evaluates for
- *     every shard every frame to draw them back to front (glass_shard_xform()
- *     in src/glass-mesh.c).
- *
- * Each exists twice, once in C and once in HLSL. This compiles the HLSL as well,
- * through test/hlsl.hpp, and holds the two together over every shape and style
- * and a spread of random inputs, so neither can drift from the other without a
- * failure here. A field that drifted would cut the matte short; a motion that
- * drifted would sort the shards by where they are not.
+ * It exists twice, once in C and once in HLSL. This compiles the HLSL as well,
+ * through test/hlsl.hpp, and holds the two together over every shape and a
+ * spread of random inputs, so neither can drift from the other without a
+ * failure here. A field that drifted would cut the matte short.
  */
 
 #include <math.h>
@@ -38,7 +32,6 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "glass-mesh.h"
 #include "hlsl.hpp"
 #include "matte-math.h"
 
@@ -78,26 +71,6 @@ float profile_radius(float u)
 
 #include "matte_math.effect"
 } // namespace matte_effect
-
-namespace glass_effect {
-using namespace hlsl;
-
-float progress;
-float hold_end;
-float crack_front;
-int style;
-bool flat_shards;
-bool arriving;
-float2 impact_px;
-float reach;
-float2 gravity_dir;
-float gravity;
-float throw_amt;
-float spin;
-float scatter;
-
-#include "glass_math.effect"
-} // namespace glass_effect
 
 static int failures = 0;
 static int checks = 0;
@@ -208,91 +181,12 @@ static void check_matte_field(void)
 	}
 }
 
-/* ------------------------------------------------------------------ */
-/* the shard motion                                                   */
-/* ------------------------------------------------------------------ */
-
-static const char *const style_names[] = {"window", "blow", "wipe", "assemble"};
-
-static void check_shard_motion(void)
-{
-	for (int style = GLASS_STYLE_WINDOW; style <= GLASS_STYLE_ASSEMBLE; style++) {
-		for (int trial = 0; trial < 400; trial++) {
-			struct glass_motion motion = {};
-			struct glass_shard shard = {};
-			struct glass_xform c;
-			float angle = uniform(0.0f, 6.2831853f);
-			float crack_end = uniform(0.02f, 0.8f);
-
-			motion.style = style;
-			motion.progress = uniform(0.0f, 1.0f);
-			motion.hold_end = uniform(crack_end, 0.9f);
-			motion.crack_front = glass_crack_front(motion.progress, crack_end, rand() % 3);
-			motion.gravity_x = cosf(angle);
-			motion.gravity_y = sinf(angle);
-			motion.gravity = uniform(0.0f, 2.0f);
-			motion.throw_px = uniform(0.0f, 2.0f);
-			motion.spin = uniform(0.0f, 3.0f);
-			motion.scatter = uniform(0.0f, 1.0f);
-			motion.reach = uniform(100.0f, 3000.0f);
-			motion.impact_x = uniform(-960.0f, 2880.0f);
-			motion.impact_y = uniform(-540.0f, 1620.0f);
-			motion.flat = rand() % 4 == 0;
-			motion.arriving = style == GLASS_STYLE_ASSEMBLE && rand() % 2;
-
-			shard.cx = uniform(0.0f, 1920.0f);
-			shard.cy = uniform(0.0f, 1080.0f);
-			shard.launch = uniform(0.0f, 1.0f);
-			shard.rnd[0] = uniform(0.0f, 1.0f);
-			shard.rnd[1] = uniform(0.0f, 1.0f);
-			shard.rnd[2] = uniform(0.0f, 1.0f);
-
-			glass_effect::progress = motion.progress;
-			glass_effect::hold_end = motion.hold_end;
-			glass_effect::crack_front = motion.crack_front;
-			glass_effect::style = style;
-			glass_effect::flat_shards = motion.flat;
-			glass_effect::arriving = motion.arriving;
-			glass_effect::impact_px = hlsl::float2(motion.impact_x, motion.impact_y);
-			glass_effect::reach = motion.reach;
-			glass_effect::gravity_dir = hlsl::float2(motion.gravity_x, motion.gravity_y);
-			glass_effect::gravity = motion.gravity;
-			glass_effect::throw_amt = motion.throw_px;
-			glass_effect::spin = motion.spin;
-			glass_effect::scatter = motion.scatter;
-
-			glass_shard_xform(&motion, &shard, &c);
-			glass_effect::ShardState s =
-				glass_effect::shard_xform(hlsl::float2(shard.cx, shard.cy), shard.launch,
-							  hlsl::float3(shard.rnd[0], shard.rnd[1], shard.rnd[2]));
-
-			check(close_enough(c.ox, s.off.x, motion.reach) && close_enough(c.oy, s.off.y, motion.reach) &&
-				      close_enough(c.oz, s.off.z, motion.reach),
-			      "%s shard placed at %.4f/%.4f/%.4f in C and %.4f/%.4f/%.4f by the shader",
-			      style_names[style], c.ox, c.oy, c.oz, s.off.x, s.off.y, s.off.z);
-			check(close_enough(c.axis[0], s.axis.x, 1.0f) && close_enough(c.axis[1], s.axis.y, 1.0f) &&
-				      close_enough(c.axis[2], s.axis.z, 1.0f) && close_enough(c.angle, s.angle, 1.0f),
-			      "%s shard turned about %.4f/%.4f/%.4f by %.4f in C and %.4f/%.4f/%.4f by %.4f by the "
-			      "shader",
-			      style_names[style], c.axis[0], c.axis[1], c.axis[2], c.angle, s.axis.x, s.axis.y,
-			      s.axis.z, s.angle);
-			check(close_enough(c.alpha, s.alpha, 1.0f) && close_enough(c.crack, s.crack, 1.0f) &&
-				      close_enough(c.reveal, s.reveal, 1.0f) && close_enough(c.settle, s.settle, 1.0f),
-			      "%s shard alpha/crack/reveal/settle %.4f/%.4f/%.4f/%.4f in C and %.4f/%.4f/%.4f/%.4f "
-			      "by the shader",
-			      style_names[style], c.alpha, c.crack, c.reveal, c.settle, s.alpha, s.crack, s.reveal,
-			      s.settle);
-		}
-	}
-}
-
 /* The constants each copy keeps for itself. The effects' are #defines, so
  * they are in scope here unqualified. */
 static void check_constants(void)
 {
 	check(CROSS_THICKNESS == MATTE_CROSS_THICKNESS, "cross thickness differs");
 	check(DIAMOND_TALL == MATTE_DIAMOND_TALL, "diamond height differs");
-	check(CRACK_EDGE == GLASS_CRACK_EDGE, "crack edge differs");
 }
 
 int main(void)
@@ -301,7 +195,6 @@ int main(void)
 
 	check_constants();
 	check_matte_field();
-	check_shard_motion();
 
 	printf("%d checks, %d failures\n", checks, failures);
 	return failures == 0 ? 0 : 1;

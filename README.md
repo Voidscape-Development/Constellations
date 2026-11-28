@@ -13,18 +13,9 @@ Animated pattern backgrounds, borders, overlays and scene transitions for [OBS S
 | **Text Tiles Background** | Source and filter | A phrase repeated in rows across the canvas, each row sliding at its own speed and direction. |
 | **Tiling Transition** | Transition | The screen is divided into a lattice of shapes that animate in sequence to carry you to the next scene. |
 | **Vortex Transition** | Transition | A spiral portal tears open over the outgoing scene, swallows the canvas, and lets the incoming one in through the smoke. |
-| **Glass Transition** | Transition | The outgoing scene cracks from a point of impact, holds a beat, and the shards fall away. |
 | **Matte Cutout Transition** | Transition | One big shape cuts the outgoing scene away, with optional border, echo bands and glow for a stinger look. |
-| **Portal Transition** | Transition | A portal is shot open with the incoming scene showing through it, then grows to swallow the canvas. |
 | **Constellations Palette** | Source | A shared background and five colors that other sources and transitions can follow. It can drift to a night set with the local clock. |
-| **Flow Field Background** | Source and filter | Glowing particles stream along the curls of a slowly changing noise field. |
-| **Starfield Background** | Source and filter | Stars fly out of a vanishing point; raise Warp Streaks for hyperspace. |
-| **Aurora Background** | Source and filter | A soft drifting mesh gradient of the five colors, or aurora curtains over a night sky. |
 | **Tile Mosaic** | Filter | Redraws a source as flat tiles on any of the tiling transition's lattices, with grout and bevel. |
-| **Ink Bleed Transition** | Transition | Ink spreads from one or more drops with wet tendril edges, optionally flooding the canvas first. |
-| **Pixel Sort / Glitch Transition** | Transition | The scenes swap block by block under pixel sorting, slipping bands and channel split. |
-| **Liquid Ripple Transition** | Transition | A drop lands and a ring front runs out, refracting both scenes, with the incoming one filling in behind it. |
-| **Black Hole Transition** | Transition | A singularity lenses and swirls the outgoing scene into its horizon, then throws the incoming one back out. |
 | **Text Crawl Transition** | Transition | Ticker bars carrying your text slide along staggered rows, wiping to the incoming scene behind them. |
 | **Text Cover Transition** | Transition | Full lines of your text slide in to cover the screen, hold while the scenes swap, and slide out the other side. |
 
@@ -47,7 +38,7 @@ the filtered source.
 **Palette** in any Constellations source, filter or transition. Its colors then replace the ones set there, so one
 edit restyles everything that uses it. It holds a background and five colors, mapped as follows. Backgrounds use the
 background color, and gradient ends use it at half brightness. Pattern items cycle through the five colors. Blueprint
-lines and Text Tiles use Colors 1 and 2. Ink, glitch, ripple highlight and black hole glow tints use Color 1; Text Crawl and Text Cover bars use the background and their text Color 1. **Time of Day Drift** blends to a night
+lines and Text Tiles use Colors 1 and 2. Text Crawl and Text Cover bars use the background and their text Color 1. **Time of Day Drift** blends to a night
 set, either the day colors dimmed or a custom set, between the sunset and sunrise hours you choose, by the computer's
 clock. **Preview Hour** shows any hour while you design.
 
@@ -92,7 +83,7 @@ See the plugin template wiki for the
 ### Tests
 
 The placement math (`src/lattice.c`), the Text Tiles row motion (`src/text-tiles-math.c`) and the transition math
-(`src/*-math.c`, `src/glass-mesh.c` and the shaders' `data/effects/*_math.effect`) have unit tests that need no OBS SDK:
+(`src/*-math.c` and the shaders' `data/effects/*_math.effect`) have unit tests that need no OBS SDK:
 
 ```sh
 cmake -S tests -B build_tests -DCMAKE_BUILD_TYPE=RelWithDebInfo

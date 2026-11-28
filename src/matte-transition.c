@@ -126,10 +126,9 @@ enum matte_preset_id {
 };
 
 /*
- * A whole look in one row, the way the glass transition does it: picking a
- * preset writes every column, and touching any of them afterwards puts the list
- * back to Custom. The centre and the image are left alone - they are where and
- * what, not how.
+ * A whole look in one row: picking a preset writes every column, and touching
+ * any of them afterwards puts the list back to Custom. The centre and the image
+ * are left alone - they are where and what, not how.
  *
  * The columns are named, and the rows below set them by name, because there
  * are too many for a row of bare numbers to stay readable.
