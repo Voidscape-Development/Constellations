@@ -27,10 +27,11 @@ enum { FIELD_TEXT, FIELD_SEP, FIELDS };
 struct crawl_info {
 	struct transition_base base;
 
-	gs_eparam_t *ep_a_tex, *ep_b_tex, *ep_text_sdf, *ep_sep_sdf, *ep_canvas, *ep_progress, *ep_prev_progress, *ep_easing, *ep_rows,
-		*ep_bar_w, *ep_stagger, *ep_hold, *ep_direction, *ep_has_text, *ep_has_sep, *ep_text_size,
-		*ep_text_rect, *ep_sep_size, *ep_sep_rect, *ep_sep_x, *ep_period, *ep_text_scale, *ep_sdf_spread,
-		*ep_offset_mode, *ep_offset, *ep_seed, *ep_drift, *ep_drift_var, *ep_bar_color, *ep_text_color;
+	gs_eparam_t *ep_a_tex, *ep_b_tex, *ep_text_sdf, *ep_sep_sdf, *ep_canvas, *ep_progress, *ep_prev_progress,
+		*ep_easing, *ep_rows, *ep_bar_w, *ep_stagger, *ep_hold, *ep_direction, *ep_has_text, *ep_has_sep,
+		*ep_text_size, *ep_text_rect, *ep_sep_size, *ep_sep_rect, *ep_sep_x, *ep_period, *ep_text_scale,
+		*ep_sdf_spread, *ep_offset_mode, *ep_offset, *ep_seed, *ep_drift, *ep_drift_var, *ep_bar_color,
+		*ep_text_color;
 
 	pthread_mutex_t mutex;
 	int rows, easing, direction, offset_mode;
