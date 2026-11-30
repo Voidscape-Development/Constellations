@@ -27,7 +27,7 @@ enum { FIELD_TEXT, FIELD_SEP, FIELDS };
 struct crawl_info {
 	struct transition_base base;
 
-	gs_eparam_t *ep_a_tex, *ep_b_tex, *ep_text_sdf, *ep_sep_sdf, *ep_canvas, *ep_progress, *ep_easing, *ep_rows,
+	gs_eparam_t *ep_a_tex, *ep_b_tex, *ep_text_sdf, *ep_sep_sdf, *ep_canvas, *ep_progress, *ep_prev_progress, *ep_easing, *ep_rows,
 		*ep_bar_w, *ep_stagger, *ep_hold, *ep_direction, *ep_has_text, *ep_has_sep, *ep_text_size,
 		*ep_text_rect, *ep_sep_size, *ep_sep_rect, *ep_sep_x, *ep_period, *ep_text_scale, *ep_sdf_spread,
 		*ep_offset_mode, *ep_offset, *ep_seed, *ep_drift, *ep_drift_var, *ep_bar_color, *ep_text_color;
@@ -41,6 +41,7 @@ struct crawl_info {
 	/* pending is uploaded on the next frame */
 	struct ctt_glyphs pending[FIELDS], glyphs[FIELDS];
 	bool dirty;
+	float t, prev_t; /* this frame's and last frame's progress, for motion blur */
 	gs_texture_t *tex[FIELDS];
 };
 
@@ -51,6 +52,7 @@ static const struct tc_param crawl_params[] = {
 	TC_PARAM(struct crawl_info, ep_sep_sdf, "sep_sdf"),
 	TC_PARAM(struct crawl_info, ep_canvas, "canvas"),
 	TC_PARAM(struct crawl_info, ep_progress, "progress"),
+	TC_PARAM(struct crawl_info, ep_prev_progress, "prev_progress"),
 	TC_PARAM(struct crawl_info, ep_easing, "easing"),
 	TC_PARAM(struct crawl_info, ep_rows, "rows"),
 	TC_PARAM(struct crawl_info, ep_bar_w, "bar_w"),
@@ -208,7 +210,13 @@ static void crawl_callback(void *data, gs_texture_t *a, gs_texture_t *b, float t
 	tc_set_color(&frame, c->ep_text_color, &text);
 	vec2_set(&v, (float)cx, (float)cy);
 	gs_effect_set_vec2(c->ep_canvas, &v);
+	/* a new frame moves last frame's t back; a restart (t falls) has no motion */
+	if (t != c->t) {
+		c->prev_t = fminf(t, c->t);
+		c->t = t;
+	}
 	gs_effect_set_float(c->ep_progress, t);
+	gs_effect_set_float(c->ep_prev_progress, c->prev_t);
 	gs_effect_set_float(c->ep_easing, (float)c->easing);
 	gs_effect_set_float(c->ep_rows, rows);
 	gs_effect_set_float(c->ep_bar_w, c->cover ? (float)cx : c->bar_w * (float)cx);

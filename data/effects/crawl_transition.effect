@@ -20,6 +20,7 @@ uniform texture2d sep_sdf;
 
 uniform float2 canvas;
 uniform float progress;
+uniform float prev_progress; /* last frame's progress, for the text's motion blur */
 uniform float easing;          /* 0 linear, 1 in and out, 2 out */
 uniform float rows;
 uniform float bar_w;           /* px */
@@ -101,6 +102,17 @@ float sep_cover(float2 p)
 	return has_sep < 0.5 || outside(uv) ? 0.0 : sd_cover(sep_sdf.SampleLevel(textureSampler, uv, 0.0).r);
 }
 
+/* How far the row's bar has come by p */
+float lead_at(float p, float delay)
+{
+	float span = max(1.0 - stagger, 0.0001);
+	if (hold < 0.0)
+		return ease(saturate((p - delay) / span)) * (canvas.x + bar_w);
+	/* in over the first part, out over the last, each with its own stagger */
+	float ph = max(0.5 * (1.0 - hold), 0.0001);
+	return (ease(saturate((p / ph - delay) / span)) + ease(saturate(((p - 1.0 + ph) / ph - delay) / span))) * canvas.x;
+}
+
 float4 PSCrawl(VertData v_in) : TARGET
 {
 	float2 px = v_in.uv * canvas;
@@ -110,18 +122,7 @@ float4 PSCrawl(VertData v_in) : TARGET
 	float x = back ? canvas.x - px.x : px.x;
 
 	float delay = rows > 1.0 ? stagger * row / (rows - 1.0) : 0.0;
-	float span = max(1.0 - stagger, 0.0001);
-	float lead;
-	if (hold < 0.0) {
-		lead = ease(saturate((progress - delay) / span)) * (canvas.x + bar_w);
-	} else {
-		/* in over the first part, out over the last, each with its own stagger */
-		float ph = max(0.5 * (1.0 - hold), 0.0001);
-		float p_in = saturate((progress / ph - delay) / span);
-		float p_out = saturate(((progress - 1.0 + ph) / ph - delay) / span);
-		lead = (ease(p_in) + ease(p_out)) * canvas.x;
-	}
-
+	float lead = lead_at(progress, delay);
 	float4 a = a_tex.SampleLevel(textureSampler, v_in.uv, 0.0);
 	float4 b = b_tex.SampleLevel(textureSampler, v_in.uv, 0.0);
 	float4 bar = bar_color;
@@ -129,11 +130,20 @@ float4 PSCrawl(VertData v_in) : TARGET
 		/* the phrase rides on the bar, each row set off by the row offset and
 		 * drifting along it at its own pace */
 		float shift = offset_mode < 0.5 ? row_hash(row, 0.0) : (offset_mode < 1.5 ? frac(row * offset) : 0.0);
-		float d = drift * progress * (1.0 + drift_var * (2.0 * row_hash(row, 7.0) - 1.0));
-		float gx = ((back ? lead - x : x - lead) - (back ? -d : d)) / text_scale + shift * period;
-		float2 g = float2(gx - floor(gx / period) * period,
-				  (px.y - (row + 0.5) * row_h) / text_scale + 0.5 * text_size.y);
-		bar = lerp(bar, text_color, max(text_cover(g), sep_cover(g)));
+		float pace = drift * (1.0 + drift_var * (2.0 * row_hash(row, 7.0) - 1.0));
+		/* how far the text has moved along its bar, now and half a frame ago:
+		 * averaged over that span so fast rows blur rather than strobe */
+		float m1 = lead + pace * progress;
+		float m0 = lerp(lead_at(prev_progress, delay) + pace * prev_progress, m1, 0.5);
+		float gy = (px.y - (row + 0.5) * row_h) / text_scale + 0.5 * text_size.y;
+		float cover = 0.0;
+		for (float i = 0.5; i < 8.0; i += 1.0) {
+			float m = lerp(m0, m1, i / 8.0);
+			float gx = (back ? m - x : x - m) / text_scale + shift * period;
+			float2 g = float2(gx - floor(gx / period) * period, gy);
+			cover += max(text_cover(g), sep_cover(g));
+		}
+		bar = lerp(bar, text_color, cover / 8.0);
 	}
 
 	float4 c = lerp(a, bar, saturate(lead - x + 0.5));
