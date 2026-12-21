@@ -8,12 +8,17 @@ uniform float2 grid_rot;     // cos, sin of the grid rotation
 uniform float2 grid_offset;  // scroll in px, wrapped by the CPU at one major period
 uniform float cell_size;     // minor spacing in px
 uniform float major_every;   // minor cells per major cell, < 2 = no major lines
-uniform float grid_style;    // 0 lines, 1 dots, 2 crosses
+uniform float grid_style;    // 0 lines, 1 dots, 2 crosses, 3 lines with markers
 uniform float minor_width;
 uniform float major_width;
 uniform float4 bg_color;     // sRGB-encoded, like every color here
 uniform float4 minor_color;
 uniform float4 major_color;
+uniform float marker_shape;  // 0 star, 1 plus
+uniform float marker_every;  // minor cells between markers
+uniform float marker_size;   // arm length in px
+uniform float marker_width;  // thickness at the center in px
+uniform float4 marker_color;
 uniform float grain;
 uniform float vignette;
 
@@ -49,12 +54,22 @@ float grid_cov(float2 p, float period, float width, float arm)
 {
 	float2 d = abs(p - period * floor(p / period + 0.5));
 	float2 c = saturate(width * 0.5 + 0.5 - d);
-	if (grid_style < 0.5)
+	if (grid_style < 0.5 || grid_style > 2.5)
 		return max(c.x, c.y);
 	if (grid_style < 1.5)
 		return saturate(width * 0.5 + 0.5 - length(d));
 	float2 a = saturate(arm + 0.5 - d.yx);
 	return max(c.x * a.x, c.y * a.y);
+}
+
+// A marker on each intersection of the given period, with arms `size` px long
+// and `width` px thick: a plus, or a star whose arms taper inward to a point.
+float marker_cov(float2 p, float period, float size, float width)
+{
+	float2 d = abs(p - period * floor(p / period + 0.5));
+	float2 t = saturate(1.0 - d / size);
+	float2 a = saturate(width * 0.5 * lerp(t * t, float2(1.0, 1.0), marker_shape) + 0.5 - d.yx) * saturate(size + 0.5 - d);
+	return max(a.x, a.y);
 }
 
 float4 PSBlueprint(VertData v_in) : TARGET
@@ -73,6 +88,11 @@ float4 PSBlueprint(VertData v_in) : TARGET
 	if (major_every > 1.5)
 		c = blend_over(c, float4(major_color.rgb,
 					 major_color.a * grid_cov(p, cs * major_every, major_width, cs * 0.35)));
+
+	if (grid_style > 2.5)
+		c = blend_over(c, float4(marker_color.rgb,
+					 marker_color.a * marker_cov(p, cs * max(marker_every, 1.0),
+								     max(marker_size, 0.5), marker_width)));
 
 	// Darkens toward the corners like an aged print.
 	float r = length(v_in.uv - 0.5) * 1.4142136;

@@ -9,7 +9,7 @@ Animated pattern backgrounds, borders, overlays and scene transitions for [OBS S
 | **Pattern Background** | Source | A canvas of tiled shapes, images or other sources on a solid or gradient background. |
 | **Pattern Filter** | Filter | The same patterns drawn over any source. |
 | **Pattern Border** | Filter | A frame of shapes around a source, inside its edges or grown outside them, with rounded corners. |
-| **Blueprint Background** | Source and filter | A drafting grid of minor and major lines, dots or crosses on blueprint paper, with grain, vignette, rotation and scrolling. |
+| **Blueprint Background** | Source and filter | A drafting grid of minor and major lines, dots, crosses or lines with star or plus markers on every Nth intersection, on blueprint paper, with grain, vignette, rotation and scrolling. |
 | **Text Tiles Background** | Source and filter | A phrase repeated in rows across the canvas, each row sliding at its own speed and direction. |
 | **Tiling Transition** | Transition | The screen is divided into a lattice of shapes that animate in sequence to carry you to the next scene. |
 | **Vortex Transition** | Transition | A spiral portal tears open over the outgoing scene, swallows the canvas, and lets the incoming one in through the smoke. |
@@ -38,7 +38,7 @@ the filtered source.
 **Palette** in any Constellations source, filter or transition. Its colors then replace the ones set there, so one
 edit restyles everything that uses it. It holds a background and five colors, mapped as follows. Backgrounds use the
 background color, and gradient ends use it at half brightness. Pattern items cycle through the five colors. Blueprint
-lines and Text Tiles use Colors 1 and 2. Text Crawl and Text Cover bars use the background and their text Color 1. **Time of Day Drift** blends to a night
+lines and Text Tiles use Colors 1 and 2, and Blueprint markers Color 3. Text Crawl and Text Cover bars use the background and their text Color 1. **Time of Day Drift** blends to a night
 set, either the day colors dimmed or a custom set, between the sunset and sunrise hours you choose, by the computer's
 clock. **Preview Hour** shows any hour while you design.
 
