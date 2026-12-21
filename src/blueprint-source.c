@@ -355,10 +355,10 @@ static void cbp_defaults_common(obs_data_t *settings, uint32_t bg)
 	obs_data_set_default_double(settings, "major_width", 2.0);
 	obs_data_set_default_int(settings, "minor_color", 0x40FFFFFF);
 	obs_data_set_default_int(settings, "major_color", 0x99FFFFFF);
-	obs_data_set_default_int(settings, "marker_shape", 0);
+	obs_data_set_default_int(settings, "marker_shape", 1);
 	obs_data_set_default_int(settings, "marker_every", 2);
 	obs_data_set_default_double(settings, "marker_size", 12.0);
-	obs_data_set_default_double(settings, "marker_width", 5.0);
+	obs_data_set_default_double(settings, "marker_width", 1.5);
 	obs_data_set_default_int(settings, "marker_color", 0xCCFFFFFF);
 	obs_data_set_default_int(settings, "background_color", bg);
 	obs_data_set_default_double(settings, "grain", 0.3);
