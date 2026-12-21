@@ -30,23 +30,31 @@ enum {
 	P_BG_COLOR,
 	P_MINOR_COLOR,
 	P_MAJOR_COLOR,
+	P_MARKER_EVERY,
+	P_MARKER_SIZE,
+	P_MARKER_WIDTH,
+	P_MARKER_COLOR,
 	P_GRAIN,
 	P_VIGNETTE,
 	P_COUNT,
 };
 
 static const char *const param_names[] = {
-	"canvas_size", "grid_rot", "grid_offset", "cell_size",   "major_every", "grid_style", "minor_width",
-	"major_width", "bg_color", "minor_color", "major_color", "grain",       "vignette",
+	"canvas_size", "grid_rot",     "grid_offset",  "cell_size",   "major_every", "grid_style",
+	"minor_width", "major_width",  "bg_color",     "minor_color", "major_color", "marker_every",
+	"marker_size", "marker_width", "marker_color", "grain",       "vignette",
 };
 _Static_assert(OBS_COUNTOF(param_names) == P_COUNT, "param_names must list every P_ uniform");
+
+#define CBP_STYLE_MARKERS 3 /* lines with a star on every Nth intersection */
 
 struct cbp_config {
 	uint32_t width, height;
 	float cell_size, major_every;
 	int style;
 	float minor_width, major_width;
-	struct vec4 bg_color, minor_color, major_color; /* sRGB-encoded */
+	float marker_every, marker_size, marker_width;
+	struct vec4 bg_color, minor_color, major_color, marker_color; /* sRGB-encoded */
 	float rotation_deg;
 	float grain, vignette;
 	float speed, angle_deg;
@@ -102,6 +110,10 @@ static void cbp_update(void *data, obs_data_t *settings)
 	vec4_from_rgba(&c.bg_color, (uint32_t)obs_data_get_int(settings, "background_color"));
 	vec4_from_rgba(&c.minor_color, (uint32_t)obs_data_get_int(settings, "minor_color"));
 	vec4_from_rgba(&c.major_color, (uint32_t)obs_data_get_int(settings, "major_color"));
+	c.marker_every = (float)obs_data_get_int(settings, "marker_every");
+	c.marker_size = (float)obs_data_get_double(settings, "marker_size");
+	c.marker_width = (float)obs_data_get_double(settings, "marker_width");
+	vec4_from_rgba(&c.marker_color, (uint32_t)obs_data_get_int(settings, "marker_color"));
 	c.rotation_deg = (float)obs_data_get_double(settings, "rotation");
 	c.grain = (float)obs_data_get_double(settings, "grain");
 	c.vignette = (float)obs_data_get_double(settings, "vignette");
@@ -161,7 +173,8 @@ static void cbp_tick(void *data, float seconds)
 	pthread_mutex_unlock(&s->mutex);
 
 	const struct cbp_config *c = &s->cfg;
-	double period = (double)c->cell_size * (c->major_every >= 2.0f ? c->major_every : 1.0f);
+	double period = (double)c->cell_size * (c->major_every >= 2.0f ? c->major_every : 1.0f) *
+			(c->style == CBP_STYLE_MARKERS ? fmaxf(c->marker_every, 1.0f) : 1.0f);
 	double ang = c->angle_deg * (M_PI / 180.0);
 	double step = (double)c->speed * seconds;
 	s->off_x = clat_fmod_pos(s->off_x + cos(ang) * step, period);
@@ -180,6 +193,7 @@ static void cbp_draw(struct cbp_source *s, uint32_t w, uint32_t h)
 		cpal_apply(pal, 0, &pc.bg_color, false);
 		cpal_apply(pal, 1, &pc.minor_color, false);
 		cpal_apply(pal, 2, &pc.major_color, false);
+		cpal_apply(pal, 3, &pc.marker_color, false);
 	}
 	float rot = c->rotation_deg * (float)(M_PI / 180.0);
 	cfx_set_vec2(fx, P_CANVAS_SIZE, (float)w, (float)h);
@@ -193,6 +207,10 @@ static void cbp_draw(struct cbp_source *s, uint32_t w, uint32_t h)
 	cfx_set_vec4(fx, P_BG_COLOR, &c->bg_color);
 	cfx_set_vec4(fx, P_MINOR_COLOR, &c->minor_color);
 	cfx_set_vec4(fx, P_MAJOR_COLOR, &c->major_color);
+	cfx_set_float(fx, P_MARKER_EVERY, c->marker_every);
+	cfx_set_float(fx, P_MARKER_SIZE, c->marker_size);
+	cfx_set_float(fx, P_MARKER_WIDTH, c->marker_width);
+	cfx_set_vec4(fx, P_MARKER_COLOR, &c->marker_color);
 	cfx_set_float(fx, P_GRAIN, c->grain);
 	cfx_set_float(fx, P_VIGNETTE, c->vignette);
 
@@ -245,6 +263,17 @@ static uint32_t cbp_height(void *data)
 	return (uint32_t)os_atomic_load_long(&((struct cbp_source *)data)->height);
 }
 
+static bool cbp_style_modified(obs_properties_t *props, obs_property_t *p, obs_data_t *settings)
+{
+	UNUSED_PARAMETER(p);
+	bool markers = obs_data_get_int(settings, "grid_style") == CBP_STYLE_MARKERS;
+	bool changed = cfx_set_visible(props, "marker_every", markers);
+	changed |= cfx_set_visible(props, "marker_size", markers);
+	changed |= cfx_set_visible(props, "marker_width", markers);
+	changed |= cfx_set_visible(props, "marker_color", markers);
+	return changed;
+}
+
 static obs_properties_t *cbp_props_common(bool is_filter)
 {
 	obs_properties_t *props = obs_properties_create();
@@ -264,6 +293,8 @@ static obs_properties_t *cbp_props_common(bool is_filter)
 	obs_property_list_add_int(style, T("Style.Lines"), 0);
 	obs_property_list_add_int(style, T("Style.Dots"), 1);
 	obs_property_list_add_int(style, T("Style.Crosses"), 2);
+	obs_property_list_add_int(style, T("Style.Markers"), CBP_STYLE_MARKERS);
+	obs_property_set_modified_callback(style, cbp_style_modified);
 	obs_properties_add_float_slider(grid, "cell_size", T("CellSize"), 4.0, 400.0, 1.0);
 	obs_property_t *me = obs_properties_add_int_slider(grid, "major_every", T("MajorEvery"), 0, 20, 1);
 	obs_property_set_long_description(me, T("MajorEvery.Tooltip"));
@@ -271,6 +302,10 @@ static obs_properties_t *cbp_props_common(bool is_filter)
 	obs_properties_add_float_slider(grid, "major_width", T("MajorWidth"), 0.25, 30.0, 0.25);
 	obs_properties_add_color_alpha(grid, "minor_color", T("MinorColor"));
 	obs_properties_add_color_alpha(grid, "major_color", T("MajorColor"));
+	obs_properties_add_int_slider(grid, "marker_every", T("MarkerEvery"), 1, 20, 1);
+	obs_properties_add_float_slider(grid, "marker_size", T("MarkerSize"), 1.0, 200.0, 0.5);
+	obs_properties_add_float_slider(grid, "marker_width", T("MarkerWidth"), 0.25, 40.0, 0.25);
+	obs_properties_add_color_alpha(grid, "marker_color", T("MarkerColor"));
 	obs_properties_add_float_slider(grid, "rotation", T("Rotation"), -180.0, 180.0, 0.5);
 	obs_properties_add_group(props, "grid_group", T("Group.Grid"), OBS_GROUP_NORMAL, grid);
 
@@ -312,6 +347,10 @@ static void cbp_defaults_common(obs_data_t *settings, uint32_t bg)
 	obs_data_set_default_double(settings, "major_width", 2.0);
 	obs_data_set_default_int(settings, "minor_color", 0x40FFFFFF);
 	obs_data_set_default_int(settings, "major_color", 0x99FFFFFF);
+	obs_data_set_default_int(settings, "marker_every", 2);
+	obs_data_set_default_double(settings, "marker_size", 12.0);
+	obs_data_set_default_double(settings, "marker_width", 5.0);
+	obs_data_set_default_int(settings, "marker_color", 0xCCFFFFFF);
 	obs_data_set_default_int(settings, "background_color", bg);
 	obs_data_set_default_double(settings, "grain", 0.3);
 	obs_data_set_default_double(settings, "vignette", 0.35);
