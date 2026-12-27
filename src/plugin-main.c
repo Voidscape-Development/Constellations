@@ -25,6 +25,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "tiles-transition.h"
 #include "vortex-transition.h"
 #include "palette.h"
+#include "common.h"
 
 #ifdef CONSTELLATIONS_HAS_QT
 extern struct obs_source_info crawl_transition;
@@ -48,10 +49,10 @@ bool obs_module_load(void)
 {
 	obs_log(LOG_INFO, "Constellations loading (version %s)", PLUGIN_VERSION);
 	cpat_media_init();
+	cfx_loader_init();
 	constellations_register_palette();
 	constellations_register_pattern_source();
 	constellations_register_blueprint();
-	constellations_register_pattern_filter();
 	constellations_register_pattern_border();
 	constellations_register_mosaic();
 #ifdef CONSTELLATIONS_HAS_QT
@@ -70,5 +71,6 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	cfx_loader_shutdown();
 	obs_log(LOG_INFO, "Constellations unloaded");
 }

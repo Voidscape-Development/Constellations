@@ -16,8 +16,8 @@ the Free Software Foundation; either version 2 of the License, or
 #include <stdio.h>
 #include <math.h>
 #include <string.h>
-#include <util/threading.h>
 
+#include "common.h"
 #include "palette.h"
 #include "text-tiles-raster.h"
 #include "transition-common.h"
@@ -32,15 +32,17 @@ struct crawl_info {
 		*ep_text_rect, *ep_sep_size, *ep_sep_rect, *ep_sep_x, *ep_period, *ep_text_scale, *ep_sdf_spread,
 		*ep_offset_mode, *ep_offset, *ep_seed, *ep_drift, *ep_drift_var, *ep_bar_color, *ep_text_color;
 
-	pthread_mutex_t mutex;
 	int rows, easing, direction, offset_mode;
 	bool cover; /* Text Cover: whole lines slide in, hold, slide out */
 	float bar_w, stagger, fill, hold, gap, offset, seed, drift, drift_var;
 	uint32_t bar_rgba, text_rgba;
 	char palette[64];
-	/* pending is uploaded on the next frame */
-	struct ctt_glyphs pending[FIELDS], glyphs[FIELDS];
-	bool dirty;
+	/* The text is rasterized on the loader thread when it or the font
+	 * changes, and uploaded by the next frame drawn. */
+	struct cfx_loader *loader;
+	char *raster_key;
+	bool created;
+	struct ctt_glyphs glyphs[FIELDS]; /* layout only; the fields are in tex */
 	gs_texture_t *tex[FIELDS];
 };
 
@@ -91,26 +93,7 @@ static const char *cover_get_name(void *type_data)
 static void crawl_update(void *data, obs_data_t *settings)
 {
 	struct crawl_info *c = data;
-	obs_data_t *font = obs_data_get_obj(settings, "font");
-	struct ctt_font f = {
-		.face = obs_data_get_string(font, "face"),
-		.style = obs_data_get_string(font, "style"),
-		.size = (int)obs_data_get_int(font, "size"),
-		.flags = (uint32_t)obs_data_get_int(font, "flags"),
-		.letter_spacing = (float)obs_data_get_double(settings, "letter_spacing"),
-	};
-	bool upper = obs_data_get_bool(settings, "uppercase");
-	struct ctt_glyphs g[FIELDS];
-	ctt_raster_text(&f, obs_data_get_string(settings, "text"), upper, CTT_SDF_SPREAD, &g[FIELD_TEXT]);
-	ctt_raster_text(&f, obs_data_get_string(settings, "separator"), upper, CTT_SDF_SPREAD, &g[FIELD_SEP]);
-	obs_data_release(font);
-
-	pthread_mutex_lock(&c->mutex);
-	for (int i = 0; i < FIELDS; i++) {
-		ctt_glyphs_free(&c->pending[i]);
-		c->pending[i] = g[i];
-	}
-	c->dirty = true;
+	ctt_raster_request(c->loader, &c->raster_key, settings, !c->created);
 	c->rows = (int)obs_data_get_int(settings, "rows");
 	c->easing = (int)obs_data_get_int(settings, "easing");
 	c->direction = (int)obs_data_get_int(settings, "direction");
@@ -127,7 +110,6 @@ static void crawl_update(void *data, obs_data_t *settings)
 	c->bar_rgba = (uint32_t)obs_data_get_int(settings, "bar_color") | 0xFF000000;
 	c->text_rgba = (uint32_t)obs_data_get_int(settings, "text_color") | 0xFF000000;
 	snprintf(c->palette, sizeof(c->palette), "%s", obs_data_get_string(settings, CPAL_KEY));
-	pthread_mutex_unlock(&c->mutex);
 }
 
 static void *crawl_create(obs_data_t *settings, obs_source_t *source)
@@ -137,26 +119,41 @@ static void *crawl_create(obs_data_t *settings, obs_source_t *source)
 		bfree(c);
 		return NULL;
 	}
-	pthread_mutex_init(&c->mutex, NULL);
+	c->loader = cfx_loader_create(1, ctt_raster_free);
 	c->cover = strcmp(obs_source_get_id(source), "constellations_cover_transition") == 0;
 	crawl_update(c, settings);
+	c->created = true;
 	return c;
 }
 
 static void crawl_destroy(void *data)
 {
 	struct crawl_info *c = data;
+	cfx_loader_destroy(c->loader);
 	obs_enter_graphics();
 	for (int i = 0; i < FIELDS; i++)
 		gs_texture_destroy(c->tex[i]);
 	obs_leave_graphics();
 	tc_base_free(&c->base);
-	for (int i = 0; i < FIELDS; i++) {
-		ctt_glyphs_free(&c->pending[i]);
-		ctt_glyphs_free(&c->glyphs[i]);
-	}
-	pthread_mutex_destroy(&c->mutex);
+	bfree(c->raster_key);
 	bfree(c);
+}
+
+/* Uploads a raster the loader has finished, if there is one. */
+static void crawl_take_raster(struct crawl_info *c)
+{
+	struct ctt_raster *r = cfx_loader_take(c->loader, 0);
+	if (!r)
+		return;
+	c->glyphs[FIELD_TEXT] = r->text;
+	c->glyphs[FIELD_SEP] = r->sep;
+	for (int i = 0; i < FIELDS; i++) {
+		const uint8_t *sdf = (const uint8_t *)c->glyphs[i].sdf;
+		gs_texture_destroy(c->tex[i]);
+		c->tex[i] = sdf ? gs_texture_create(c->glyphs[i].tex_w, c->glyphs[i].tex_h, GS_R16, 1, &sdf, 0) : NULL;
+		c->glyphs[i].sdf = NULL;
+	}
+	ctt_raster_free(r);
 }
 
 static void set_field(gs_eparam_t *size, gs_eparam_t *rect, const struct ctt_glyphs *g)
@@ -177,19 +174,7 @@ static void crawl_callback(void *data, gs_texture_t *a, gs_texture_t *b, float t
 	struct vec2 v;
 	uint32_t pal[CPAL_SLOTS];
 
-	pthread_mutex_lock(&c->mutex);
-	if (c->dirty) {
-		for (int i = 0; i < FIELDS; i++) {
-			gs_texture_destroy(c->tex[i]);
-			ctt_glyphs_free(&c->glyphs[i]);
-			c->glyphs[i] = c->pending[i];
-			memset(&c->pending[i], 0, sizeof(c->pending[i]));
-			const uint8_t *sdf = (const uint8_t *)c->glyphs[i].sdf;
-			c->tex[i] = sdf ? gs_texture_create(c->glyphs[i].tex_w, c->glyphs[i].tex_h, GS_R16, 1, &sdf, 0)
-					: NULL;
-		}
-		c->dirty = false;
-	}
+	crawl_take_raster(c);
 	const struct ctt_glyphs *g = &c->glyphs[FIELD_TEXT], *sep = &c->glyphs[FIELD_SEP];
 	bool has_text = c->tex[FIELD_TEXT] && g->box_h > 0.0f, has_sep = has_text && c->tex[FIELD_SEP];
 	/* the period: phrase, gap, then separator and another gap if there is one */
@@ -228,7 +213,6 @@ static void crawl_callback(void *data, gs_texture_t *a, gs_texture_t *b, float t
 	gs_effect_set_float(c->ep_seed, c->seed);
 	gs_effect_set_float(c->ep_drift, c->drift * (float)cx);
 	gs_effect_set_float(c->ep_drift_var, c->drift_var);
-	pthread_mutex_unlock(&c->mutex);
 
 	while (gs_effect_loop(c->base.effect, "Crawl"))
 		gs_draw_sprite(NULL, 0, cx, cy);

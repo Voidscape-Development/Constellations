@@ -18,61 +18,28 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <obs-module.h>
 #include <plugin-support.h>
-#include <util/dstr.h>
-
+#include "common.h"
 #include "transition-common.h"
 
 bool tc_base_init(struct transition_base *base, obs_source_t *source, const char *file, const struct tc_param *params,
 		  size_t count)
 {
-	struct dstr rel = {0};
-	char *path;
-	char *errors = NULL;
-	gs_effect_t *effect;
-	size_t i;
-
-	dstr_printf(&rel, "effects/%s", file);
-	path = obs_module_file(rel.array);
-
-	if (!path) {
-		obs_log(LOG_ERROR, "%s is missing", rel.array);
-		dstr_free(&rel);
+	gs_effect_t *effect = cfx_effect_open(file);
+	if (!effect)
 		return false;
-	}
-
-	obs_enter_graphics();
-	effect = gs_effect_create_from_file(path, &errors);
-	obs_leave_graphics();
-
-	bfree(path);
-
-	if (!effect) {
-		obs_log(LOG_ERROR, "failed to compile %s: %s", rel.array, errors ? errors : "(no error text)");
-		bfree(errors);
-		dstr_free(&rel);
-		return false;
-	}
-
-	bfree(errors);
 
 	/* The handles are written straight into the transition's struct, which
 	 * starts where the base does. */
-	for (i = 0; i < count; i++) {
+	for (size_t i = 0; i < count; i++) {
 		gs_eparam_t *param = gs_effect_get_param_by_name(effect, params[i].name);
 
 		if (!param) {
-			obs_log(LOG_ERROR, "%s has no uniform named '%s'", rel.array, params[i].name);
-			obs_enter_graphics();
-			gs_effect_destroy(effect);
-			obs_leave_graphics();
-			dstr_free(&rel);
+			obs_log(LOG_ERROR, "%s has no uniform named '%s'", file, params[i].name);
 			return false;
 		}
 
 		*(gs_eparam_t **)((char *)base + params[i].offset) = param;
 	}
-
-	dstr_free(&rel);
 
 	base->source = source;
 	base->effect = effect;

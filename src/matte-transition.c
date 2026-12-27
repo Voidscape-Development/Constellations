@@ -37,12 +37,11 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <plugin-support.h>
 #include <graphics/image-file.h>
 #include <util/dstr.h>
-#include <util/task.h>
-#include <util/threading.h>
 
 #include <math.h>
 #include <string.h>
 
+#include "common.h"
 #include "matte-math.h"
 #include "matte-transition.h"
 #include "presets.h"
@@ -418,17 +417,10 @@ struct matte_info {
 	float profile[MATTE_PROFILE_SIZE];
 	float luma_lo, luma_hi;
 
-	/*
-	 * Mask images are decoded on a thread of their own, because settings
-	 * changes reach a transition on the graphics thread, and decoding a large
-	 * image there would drop frames. Each request bumps the generation; a
-	 * decode that finishes for an older one is thrown away. A finished one
-	 * waits in mask_ready until the next frame adopts it.
-	 */
-	os_task_queue_t *loader;
-	volatile long load_generation;
-	pthread_mutex_t mask_mutex;
-	struct matte_mask *mask_ready;
+	/* Mask images are decoded on the module's loader thread; a finished
+	 * one waits there until the next frame adopts it. */
+	struct cfx_loader *loader;
+	bool created;
 
 	/* the field's range, cached against the canvas and the settings */
 	bool range_valid;
@@ -506,8 +498,9 @@ struct matte_mask {
 
 /* Decodes and measures an image. Touches no graphics state, so it can run on
  * any thread. An empty path gives an empty mask, which is no image. */
-static struct matte_mask *matte_decode_mask(const char *path)
+static void *matte_decode_mask(void *arg)
 {
+	const char *path = arg;
 	struct matte_mask *mask = bzalloc(sizeof(*mask));
 	uint8_t *rgba;
 
@@ -536,10 +529,9 @@ static struct matte_mask *matte_decode_mask(const char *path)
 
 /* Frees a mask that was never adopted. Takes the graphics context itself, as
  * freeing a decoded image goes through the texture it may have. */
-static void matte_mask_free(struct matte_mask *mask)
+static void matte_mask_free(void *data)
 {
-	if (!mask)
-		return;
+	struct matte_mask *mask = data;
 
 	obs_enter_graphics();
 	gs_image_file_ex_free(&mask->image);
@@ -586,79 +578,10 @@ static void matte_adopt_mask(struct matte_info *matte, struct matte_mask *mask)
  * required. */
 static void matte_take_mask(struct matte_info *matte)
 {
-	struct matte_mask *mask;
-
-	pthread_mutex_lock(&matte->mask_mutex);
-	mask = matte->mask_ready;
-	matte->mask_ready = NULL;
-	pthread_mutex_unlock(&matte->mask_mutex);
+	struct matte_mask *mask = cfx_loader_take(matte->loader, 0);
 
 	if (mask)
 		matte_adopt_mask(matte, mask);
-}
-
-struct matte_load_job {
-	struct matte_info *matte;
-	char *path;
-	long generation;
-};
-
-static void matte_load_task(void *param)
-{
-	struct matte_load_job *job = param;
-	struct matte_info *matte = job->matte;
-	struct matte_mask *mask = NULL;
-	struct matte_mask *stale = NULL;
-
-	/* superseded before it started, so not worth decoding */
-	if (os_atomic_load_long(&matte->load_generation) == job->generation)
-		mask = matte_decode_mask(job->path);
-
-	if (mask) {
-		pthread_mutex_lock(&matte->mask_mutex);
-		if (os_atomic_load_long(&matte->load_generation) == job->generation) {
-			stale = matte->mask_ready;
-			matte->mask_ready = mask;
-			mask = NULL;
-		}
-		pthread_mutex_unlock(&matte->mask_mutex);
-	}
-
-	matte_mask_free(mask);
-	matte_mask_free(stale);
-	bfree(job->path);
-	bfree(job);
-}
-
-/*
- * Starts loading the image at path, replacing whatever is loading already.
- *
- * Before the loader exists - inside create, which is not on the graphics
- * thread - the image is loaded there and then instead, so a transition is
- * never first shown with its image missing.
- */
-static void matte_request_mask(struct matte_info *matte, const char *path)
-{
-	struct matte_load_job *job;
-
-	if (!matte->loader) {
-		struct matte_mask *mask = matte_decode_mask(path);
-
-		obs_enter_graphics();
-		matte_adopt_mask(matte, mask);
-		obs_leave_graphics();
-		return;
-	}
-
-	job = bzalloc(sizeof(*job));
-	job->matte = matte;
-	job->path = bstrdup(path);
-	job->generation = os_atomic_inc_long(&matte->load_generation);
-
-	if (!os_task_queue_queue_task(matte->loader, matte_load_task, job)) {
-		bfree(job->path);
-		bfree(job);
-	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -740,7 +663,9 @@ static void matte_update(void *data, obs_data_t *settings)
 	/* an emptied dstr holds NULL rather than "", and that is still no image */
 	if (strcmp(matte->image_path.array ? matte->image_path.array : "", path) != 0) {
 		dstr_copy(&matte->image_path, path);
-		matte_request_mask(matte, path);
+		/* inside create the image is decoded there and then, so a transition
+		 * is never first shown with its image missing */
+		cfx_loader_request(matte->loader, 0, matte_decode_mask, bfree, bstrdup(path), !matte->created);
 	}
 }
 
@@ -795,18 +720,12 @@ static void *matte_create(obs_data_t *settings, obs_source_t *source)
 	}
 
 	dstr_init(&matte->image_path);
-	pthread_mutex_init_value(&matte->mask_mutex);
-	if (pthread_mutex_init(&matte->mask_mutex, NULL) != 0) {
-		tc_base_free(&matte->base);
-		bfree(matte);
-		return NULL;
-	}
+	matte->loader = cfx_loader_create(1, matte_mask_free);
 
 	/* Applied directly, as the other transitions do: the source's data
-	 * pointer is only assigned once create returns. The loader is started
-	 * after, so the first image is loaded here rather than handed off. */
+	 * pointer is only assigned once create returns. */
 	matte_update(matte, settings);
-	matte->loader = os_task_queue_create();
+	matte->created = true;
 
 	return matte;
 }
@@ -815,17 +734,13 @@ static void matte_destroy(void *data)
 {
 	struct matte_info *matte = data;
 
-	/* Runs any load still queued to completion first, so nothing is left
-	 * to write into the struct once it is gone. */
-	os_task_queue_destroy(matte->loader);
-	matte_mask_free(matte->mask_ready);
+	cfx_loader_destroy(matte->loader);
 
 	obs_enter_graphics();
 	gs_image_file_ex_free(&matte->image);
 	gs_texture_destroy(matte->profile_tex);
 	obs_leave_graphics();
 
-	pthread_mutex_destroy(&matte->mask_mutex);
 	tc_base_free(&matte->base);
 	dstr_free(&matte->image_path);
 	bfree(matte);

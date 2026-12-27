@@ -16,12 +16,13 @@ the Free Software Foundation; either version 2 of the License, or
 /* The pattern renderer behind Pattern Background, Pattern Filter and Pattern
  * Border.
  *
- * Threading: update() and the properties callbacks run on the UI thread,
- * tick() and the render calls on the graphics thread. update() never touches
- * render state. It parses the settings into a new configuration, decodes any
- * new image or SVG off the graphics thread, and queues the result; tick()
- * swaps it in and uploads textures, so render() always sees one consistent
- * configuration and never a texture that is being replaced. */
+ * Threading: tick() and the render calls run on the graphics thread, and so
+ * does update() for a settings change (OBS defers those to the next tick);
+ * create, load and the properties callbacks run on the UI thread. update()
+ * never touches render state. It parses the settings into a new configuration
+ * and hands new images and SVGs to the loader thread to decode; tick() swaps
+ * the configuration in and uploads finished artwork, so render() always sees
+ * one consistent configuration and never a texture that is being replaced. */
 
 /* Which plugin type is hosting the renderer. It decides the defaults and
  * which property groups are shown. */

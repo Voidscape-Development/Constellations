@@ -63,6 +63,15 @@ double ctt_row_base_speed(const struct ctt_motion *m, int row);
  * overall pace while easing past each other. */
 double ctt_row_speed(const struct ctt_motion *m, int row, double t);
 
+/* The same speed in two steps, for a caller that asks every frame: the
+ * row's constants, worked out once per settings change, and its speed at
+ * time t from them. */
+struct ctt_row_rate {
+	double base, amount, w1, p1, p2;
+};
+void ctt_row_rate_init(const struct ctt_motion *m, int row, struct ctt_row_rate *r);
+double ctt_row_rate_at(const struct ctt_row_rate *r, double t);
+
 /* Where the row starts, in px to the right: the stagger shifts each row by
  * that fraction of a period relative to the row above, and the random offset
  * adds a seeded position anywhere in the period. */

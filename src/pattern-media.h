@@ -12,8 +12,8 @@ the Free Software Foundation; either version 2 of the License, or
 
 #include <obs-module.h>
 
-/* Item artwork is decoded and prepared on the UI thread, then uploaded on the
- * graphics thread. Pixels are RGBA8, premultiplied in linear light and stored
+/* Item artwork is decoded and prepared off the graphics thread, then uploaded
+ * on it. Pixels are RGBA8, premultiplied in linear light and stored
  * sRGB-encoded (OBS's GS_IMAGE_ALPHA_PREMULTIPLY_SRGB convention), so the
  * texture is sampled through its sRGB view. Every texture carries a full mip
  * chain built in linear light: items are often drawn far smaller than their

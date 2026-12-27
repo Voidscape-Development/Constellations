@@ -49,7 +49,6 @@ target_sources(
     src/pattern-renderer.c
     src/pattern-settings.c
     src/pattern-source.c
-    src/pattern-filter.c
     src/pattern-border.c
     src/blueprint-source.c
     src/palette.c

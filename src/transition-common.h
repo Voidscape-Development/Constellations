@@ -69,7 +69,7 @@ struct tc_param {
  * Compiles data/effects/<file> and fills in the handle of every uniform in
  * params. A uniform missing from the effect fails the whole load, with the
  * name in the log, rather than leaving a NULL handle behind that every frame
- * would then log an error for. On failure nothing is left allocated.
+ * would then log an error for.
  */
 bool tc_base_init(struct transition_base *base, obs_source_t *source, const char *file, const struct tc_param *params,
 		  size_t count);
