@@ -71,21 +71,32 @@ double ctt_row_base_speed(const struct ctt_motion *m, int row)
 	return m->speed * (double)ctt_row_sign(m, row) * mult;
 }
 
-double ctt_row_speed(const struct ctt_motion *m, int row, double t)
+void ctt_row_rate_init(const struct ctt_motion *m, int row, struct ctt_row_rate *r)
 {
-	double base = ctt_row_base_speed(m, row);
-	if (!m->wander || m->wander_rate <= 0.0)
-		return base;
-	double amount = clamp01(m->wander_amount);
+	r->base = ctt_row_base_speed(m, row);
+	r->amount = (m->wander && m->wander_rate > 0.0) ? clamp01(m->wander_amount) : 0.0;
+	r->w1 = 2.0 * M_PI * m->wander_rate * (0.75 + 0.5 * ctt_row_hash(row, m->seed, 3));
+	r->p1 = 2.0 * M_PI * ctt_row_hash(row, m->seed, 4);
+	r->p2 = 2.0 * M_PI * ctt_row_hash(row, m->seed, 5);
+}
+
+double ctt_row_rate_at(const struct ctt_row_rate *r, double t)
+{
+	if (r->amount <= 0.0)
+		return r->base;
 	/* Two sines at an irrational ratio so the swing never visibly
 	 * repeats; each row gets its own rate and phases. Both average to
 	 * zero, so the factor averages 1 and stays within [1 - a, 1 + a]. */
-	double w1 = 2.0 * M_PI * m->wander_rate * (0.75 + 0.5 * ctt_row_hash(row, m->seed, 3));
-	double w2 = w1 * 1.6180339887;
-	double p1 = 2.0 * M_PI * ctt_row_hash(row, m->seed, 4);
-	double p2 = 2.0 * M_PI * ctt_row_hash(row, m->seed, 5);
-	double swing = 0.6 * sin(w1 * t + p1) + 0.4 * sin(w2 * t + p2);
-	return base * (1.0 + amount * swing);
+	double w2 = r->w1 * 1.6180339887;
+	double swing = 0.6 * sin(r->w1 * t + r->p1) + 0.4 * sin(w2 * t + r->p2);
+	return r->base * (1.0 + r->amount * swing);
+}
+
+double ctt_row_speed(const struct ctt_motion *m, int row, double t)
+{
+	struct ctt_row_rate r;
+	ctt_row_rate_init(m, row, &r);
+	return ctt_row_rate_at(&r, t);
 }
 
 double ctt_row_start(int row, double stagger, bool random_offset, uint32_t seed, double period)

@@ -64,6 +64,22 @@ bool ctt_raster_text(const struct ctt_font *font, const char *text, bool upper, 
 
 void ctt_glyphs_free(struct ctt_glyphs *g);
 
+/* A phrase and its separator as fields; either is empty when it has no ink. */
+struct ctt_raster {
+	struct ctt_glyphs text, sep;
+};
+
+void ctt_raster_free(void *raster);
+
+struct cfx_loader;
+struct obs_data;
+
+/* Rasterizes the text, separator and font in `settings` into slot 0 of
+ * `loader` (see common.h), unless they are what `*key` remembers from the
+ * last request: every settings change comes through here, and only a change
+ * to the text or font is worth the work. */
+void ctt_raster_request(struct cfx_loader *loader, char **key, struct obs_data *settings, bool sync);
+
 #ifdef __cplusplus
 }
 #endif

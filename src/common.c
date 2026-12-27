@@ -13,42 +13,46 @@ the Free Software Foundation; either version 2 of the License, or
 #include <plugin-support.h>
 #include <util/darray.h>
 #include <util/dstr.h>
+#include <util/task.h>
+#include <util/threading.h>
 #include <stdlib.h>
 
-bool cfx_effect_load(struct cfx_effect *fx, const char *file, const char *const *names, size_t count)
+gs_effect_t *cfx_effect_open(const char *file)
 {
-	memset(fx, 0, sizeof(*fx));
-	fx->count = count;
-	fx->params = bzalloc(sizeof(gs_eparam_t *) * (count ? count : 1));
-
 	struct dstr rel = {0};
 	dstr_printf(&rel, "effects/%s", file);
 	char *path = obs_module_file(rel.array);
 	dstr_free(&rel);
 	if (!path) {
 		obs_log(LOG_ERROR, "%s not found", file);
-		return false;
+		return NULL;
 	}
 
-	obs_enter_graphics();
 	char *errors = NULL;
-	fx->effect = gs_effect_create_from_file(path, &errors);
-	if (fx->effect) {
-		for (size_t i = 0; i < count; ++i) {
-			fx->params[i] = gs_effect_get_param_by_name(fx->effect, names[i]);
-			if (!fx->params[i])
-				obs_log(LOG_WARNING,
-					"%s has no uniform '%s'; the installed data files are older than the "
-					"plugin binary. Reinstall the plugin to update them.",
-					file, names[i]);
-		}
-	}
+	obs_enter_graphics();
+	gs_effect_t *effect = gs_effect_create_from_file(path, &errors);
 	obs_leave_graphics();
-
-	if (!fx->effect)
+	if (!effect)
 		obs_log(LOG_ERROR, "failed to compile %s: %s", file, errors ? errors : "(no detail)");
 	bfree(errors);
 	bfree(path);
+	return effect;
+}
+
+bool cfx_effect_load(struct cfx_effect *fx, const char *file, const char *const *names, size_t count)
+{
+	memset(fx, 0, sizeof(*fx));
+	fx->count = count;
+	fx->params = bzalloc(sizeof(gs_eparam_t *) * (count ? count : 1));
+	fx->effect = cfx_effect_open(file);
+	for (size_t i = 0; fx->effect && i < count; ++i) {
+		fx->params[i] = gs_effect_get_param_by_name(fx->effect, names[i]);
+		if (!fx->params[i])
+			obs_log(LOG_WARNING,
+				"%s has no uniform '%s'; the installed data files are older than the "
+				"plugin binary. Reinstall the plugin to update them.",
+				file, names[i]);
+	}
 	return fx->effect != NULL;
 }
 
@@ -61,6 +65,125 @@ void cfx_effect_free(struct cfx_effect *fx)
 	}
 	bfree(fx->params);
 	memset(fx, 0, sizeof(*fx));
+}
+
+/* One worker for the whole module, so any number of sources cost one thread. */
+static os_task_queue_t *loader_queue;
+
+struct cfx_slot {
+	long generation;
+	void *ready;
+};
+
+struct cfx_loader {
+	pthread_mutex_t mutex;
+	cfx_free_t free_result;
+	size_t count;
+	struct cfx_slot slots[];
+};
+
+struct cfx_job {
+	struct cfx_loader *l;
+	size_t slot;
+	long generation;
+	cfx_build_t build;
+	cfx_free_t free_arg;
+	void *arg;
+};
+
+void cfx_loader_init(void)
+{
+	loader_queue = os_task_queue_create();
+}
+
+void cfx_loader_shutdown(void)
+{
+	os_task_queue_destroy(loader_queue);
+	loader_queue = NULL;
+}
+
+struct cfx_loader *cfx_loader_create(size_t slots, cfx_free_t free_result)
+{
+	struct cfx_loader *l = bzalloc(sizeof(*l) + sizeof(struct cfx_slot) * slots);
+	l->count = slots;
+	l->free_result = free_result;
+	pthread_mutex_init(&l->mutex, NULL);
+	return l;
+}
+
+/* Swaps the slot's result for `result` if `generation` is still the latest
+ * (0 bumps it instead, which is how a request is withdrawn), and frees
+ * whichever of the two is left over. */
+static void loader_put(struct cfx_loader *l, size_t slot, long generation, void *result)
+{
+	struct cfx_slot *s = &l->slots[slot];
+	void *stale = result;
+	pthread_mutex_lock(&l->mutex);
+	if (!generation)
+		generation = ++s->generation;
+	if (s->generation == generation) {
+		stale = s->ready;
+		s->ready = result;
+	}
+	pthread_mutex_unlock(&l->mutex);
+	if (stale)
+		l->free_result(stale);
+}
+
+static void loader_run(void *param)
+{
+	struct cfx_job *job = param;
+	struct cfx_loader *l = job->l;
+	pthread_mutex_lock(&l->mutex);
+	bool current = l->slots[job->slot].generation == job->generation;
+	pthread_mutex_unlock(&l->mutex);
+	if (current)
+		loader_put(l, job->slot, job->generation, job->build(job->arg));
+	if (job->free_arg)
+		job->free_arg(job->arg);
+	bfree(job);
+}
+
+void cfx_loader_request(struct cfx_loader *l, size_t slot, cfx_build_t build, cfx_free_t free_arg, void *arg, bool sync)
+{
+	struct cfx_job *job = bzalloc(sizeof(*job));
+	job->l = l;
+	job->slot = slot;
+	job->build = build;
+	job->free_arg = free_arg;
+	job->arg = arg;
+	pthread_mutex_lock(&l->mutex);
+	job->generation = ++l->slots[slot].generation;
+	pthread_mutex_unlock(&l->mutex);
+	if (sync || !loader_queue || !os_task_queue_queue_task(loader_queue, loader_run, job))
+		loader_run(job);
+}
+
+void cfx_loader_cancel(struct cfx_loader *l, size_t slot)
+{
+	loader_put(l, slot, 0, NULL);
+}
+
+void *cfx_loader_take(struct cfx_loader *l, size_t slot)
+{
+	pthread_mutex_lock(&l->mutex);
+	void *result = l->slots[slot].ready;
+	l->slots[slot].ready = NULL;
+	pthread_mutex_unlock(&l->mutex);
+	return result;
+}
+
+void cfx_loader_destroy(struct cfx_loader *l)
+{
+	if (!l)
+		return;
+	/* Nothing queued for this loader builds or lands after this. */
+	for (size_t i = 0; i < l->count; ++i)
+		cfx_loader_cancel(l, i);
+	if (loader_queue)
+		os_task_queue_wait(loader_queue);
+	pthread_mutex_destroy(&l->mutex);
+	bfree(l);
 }
 
 void cfx_draw_begin(struct cfx_draw_state *st)

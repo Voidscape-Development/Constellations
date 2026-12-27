@@ -26,6 +26,7 @@ uniform float2 lattice_dir;     // row direction (cos, sin of canvas rotation)
 uniform float cell_size;
 uniform float row_first;        // first row drawn, relative to the scroll
 uniform float col_count;        // instances drawn per row
+uniform float col_stride;       // columns from one instance to the next
 uniform float along_min;        // start of the visible along-row span, px
 uniform float row_wrap;         // whole rows scrolled, mod 4096
 uniform float perp_frac;        // rest of the cross-row scroll, px
@@ -578,7 +579,11 @@ InstVert VSInstance(uint id : VERTEXID)
 			sub = -sub;
 		}
 		float brick_px = (brick > 0.5 && odd) ? cs * 0.5 : 0.0;
-		float col_local = ceil((along_min - sub - brick_px) / cs) + ci;
+		// With a stride the draw visits only the columns this item owns
+		// (see owns_cell): the first one on or after the visible span's
+		// start, then every col_stride-th. A stride of 1 skips nothing.
+		float col_first = ceil((along_min - sub - brick_px) / cs);
+		float col_local = col_first + wrapf(step_index + whole - col_first, col_stride) + ci * col_stride;
 		cid = float2(wrapf(col_local - whole, col_period), row_id);
 
 		float2 lat = float2(col_local * cs + sub + brick_px, rl * cs + perp_frac);

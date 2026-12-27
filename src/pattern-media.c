@@ -207,7 +207,7 @@ void cpat_pixels_free(struct cpat_pixels *px)
 
 gs_texture_t *cpat_pixels_upload(const struct cpat_pixels *px)
 {
-	if (!px)
+	if (!px || !px->levels)
 		return NULL;
 	return gs_texture_create(px->width, px->height, GS_RGBA, px->levels, (const uint8_t **)px->data, 0);
 }

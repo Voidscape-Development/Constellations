@@ -24,8 +24,8 @@ the Free Software Foundation; either version 2 of the License, or
 #define MAX_INSTANCES (16777216u / 6u)
 /* Skip (and log) an item whose quads would cover the canvas this many times
  * over: huge shapes at the highest densities, where every pixel would be
- * drawn thousands of times and the GPU could stall. */
-#define MAX_OVERDRAW 2048.0
+ * blended hundreds of times and the frame rate would collapse. */
+#define MAX_OVERDRAW 256.0
 
 /* Effect uniforms, in the order of param_names. */
 enum {
@@ -35,6 +35,7 @@ enum {
 	P_CELL_SIZE,
 	P_ROW_FIRST,
 	P_COL_COUNT,
+	P_COL_STRIDE,
 	P_ALONG_MIN,
 	P_ROW_WRAP,
 	P_PERP_FRAC,
@@ -112,6 +113,7 @@ static const char *const param_names[] = {
 	"cell_size",
 	"row_first",
 	"col_count",
+	"col_stride",
 	"along_min",
 	"row_wrap",
 	"perp_frac",
@@ -201,10 +203,7 @@ struct cpat_item_cfg {
 	bool random_colors;
 	struct vec4 color_b, color_c; /* linear */
 
-	/* Image items: what the texture should hold, and the decoded pixels
-	 * when that changed since the last configuration (NULL otherwise). */
-	char *media_key;
-	struct cpat_pixels *pixels;
+	bool has_media; /* an image item with artwork to show */
 
 	/* Source items: a UUID, or a name for settings saved before UUIDs. */
 	char *source_uuid;
@@ -268,7 +267,6 @@ struct cpat_config {
 
 /* Graphics-thread state of one item. */
 struct cpat_gpu_item {
-	char *media_key;
 	gs_texture_t *texture;
 
 	char *source_uuid;
@@ -289,15 +287,18 @@ struct cpat_renderer {
 	enum cpat_host host;
 	struct cfx_effect fx;
 
-	/* UI side. update() is serialized by update_mutex; it caches parsed
-	 * SVGs (to re-rasterize on resize) and the media keys it last
-	 * submitted, so unchanged artwork is never decoded twice. */
+	/* update() is serialized by update_mutex. It remembers the artwork it
+	 * last asked the loader for, so unchanged artwork is never decoded
+	 * twice; the loader's one thread keeps the parsed SVGs, to rasterize
+	 * them again at another size. */
 	pthread_mutex_t update_mutex;
+	char *submitted_keys[MAX_ITEMS];
+	struct cfx_loader *media;
+	bool created;
 	struct {
 		char *path;
 		struct NSVGimage *svg;
 	} svg_cache[MAX_ITEMS];
-	char *submitted_keys[MAX_ITEMS];
 
 	/* Hand-off from update() to tick(). */
 	pthread_mutex_t pending_mutex;
@@ -337,10 +338,8 @@ static char *preset_path(const char *preset)
 
 static void item_cfg_free(struct cpat_item_cfg *it)
 {
-	bfree(it->media_key);
 	bfree(it->source_uuid);
 	bfree(it->source_name);
-	cpat_pixels_free(it->pixels);
 }
 
 static void config_free(struct cpat_config *cfg)
@@ -443,7 +442,7 @@ static void read_item(struct cpat_item_cfg *it, obs_data_t *settings, int i)
 static char *item_media_key(const struct cpat_item_cfg *it, obs_data_t *settings, int i, char **path)
 {
 	*path = NULL;
-	if (it->kind != CITEM_IMAGE)
+	if (!it->enabled || it->kind != CITEM_IMAGE)
 		return bstrdup("");
 	char key[64];
 	const char *preset = obs_data_get_string(settings, cpat_item_key(key, sizeof(key), i, "image_preset"));
@@ -463,17 +462,45 @@ static char *item_media_key(const struct cpat_item_cfg *it, obs_data_t *settings
 	return k.array;
 }
 
-static struct cpat_pixels *load_item_media(struct cpat_renderer *r, int i, const char *path, float size)
+struct media_job {
+	struct cpat_renderer *r;
+	int index;
+	char *path;
+	float size;
+};
+
+static void media_job_free(void *arg)
 {
-	if (!cpat_media_is_svg(path))
-		return cpat_pixels_from_file(path);
-	if (!r->svg_cache[i].path || strcmp(r->svg_cache[i].path, path) != 0) {
-		cpat_media_svg_free(r->svg_cache[i].svg);
-		bfree(r->svg_cache[i].path);
-		r->svg_cache[i].path = bstrdup(path);
-		r->svg_cache[i].svg = cpat_media_svg_load(path);
+	struct media_job *job = arg;
+	bfree(job->path);
+	bfree(job);
+}
+
+/* Loader thread (or create). Artwork that cannot be loaded comes back empty
+ * rather than NULL, so the item's old texture is still replaced. */
+static void *media_build(void *arg)
+{
+	const struct media_job *job = arg;
+	struct cpat_renderer *r = job->r;
+	const int i = job->index;
+	struct cpat_pixels *px;
+	if (!cpat_media_is_svg(job->path)) {
+		px = cpat_pixels_from_file(job->path);
+	} else {
+		if (!r->svg_cache[i].path || strcmp(r->svg_cache[i].path, job->path) != 0) {
+			cpat_media_svg_free(r->svg_cache[i].svg);
+			bfree(r->svg_cache[i].path);
+			r->svg_cache[i].path = bstrdup(job->path);
+			r->svg_cache[i].svg = cpat_media_svg_load(job->path);
+		}
+		px = cpat_pixels_from_svg(r->svg_cache[i].svg, cpat_media_svg_px(job->size));
 	}
-	return cpat_pixels_from_svg(r->svg_cache[i].svg, cpat_media_svg_px(size));
+	return px ? px : bzalloc(sizeof(*px));
+}
+
+static void media_free(void *pixels)
+{
+	cpat_pixels_free(pixels);
 }
 
 static void read_config(struct cpat_renderer *r, struct cpat_config *cfg, obs_data_t *settings)
@@ -502,7 +529,7 @@ static void read_config(struct cpat_renderer *r, struct cpat_config *cfg, obs_da
 	cfg->item_count = (uint32_t)(ic < 1 ? 1 : (ic > MAX_ITEMS ? MAX_ITEMS : ic));
 	cfg->layout_mode = (int)obs_data_get_int(settings, "layout_mode");
 	cfg->grid_order = (int)obs_data_get_int(settings, "grid_order");
-	for (int i = 0; i < MAX_ITEMS; ++i)
+	for (int i = 0; i < (int)cfg->item_count; ++i)
 		read_item(&cfg->items[i], settings, i);
 
 	cfg->motion_angle_deg = (float)obs_data_get_double(settings, "motion_angle");
@@ -546,13 +573,23 @@ void cpat_renderer_update(struct cpat_renderer *r, obs_data_t *settings)
 	for (int i = 0; i < MAX_ITEMS; ++i) {
 		struct cpat_item_cfg *it = &cfg->items[i];
 		char *path;
-		it->media_key = item_media_key(it, settings, i, &path);
-		if (!r->submitted_keys[i] || strcmp(r->submitted_keys[i], it->media_key) != 0) {
-			if (path)
-				it->pixels = load_item_media(r, i, path, it->size);
+		char *key = item_media_key(it, settings, i, &path);
+		it->has_media = *key != 0;
+		if (!r->submitted_keys[i] || strcmp(r->submitted_keys[i], key) != 0) {
+			if (path) {
+				struct media_job *job = bzalloc(sizeof(*job));
+				job->r = r;
+				job->index = i;
+				job->path = bstrdup(path);
+				job->size = it->size;
+				cfx_loader_request(r->media, (size_t)i, media_build, media_job_free, job, !r->created);
+			} else {
+				cfx_loader_cancel(r->media, (size_t)i);
+			}
 			bfree(r->submitted_keys[i]);
-			r->submitted_keys[i] = bstrdup(it->media_key);
+			r->submitted_keys[i] = bstrdup(key);
 		}
+		bfree(key);
 		bfree(path);
 	}
 	pthread_mutex_unlock(&r->update_mutex);
@@ -562,18 +599,6 @@ void cpat_renderer_update(struct cpat_renderer *r, obs_data_t *settings)
 
 	pthread_mutex_lock(&r->pending_mutex);
 	struct cpat_config *old = r->pending;
-	if (old) {
-		/* The previous configuration was never applied; keep any
-		 * artwork it decoded that this one still uses. */
-		for (int i = 0; i < MAX_ITEMS; ++i) {
-			struct cpat_item_cfg *it = &cfg->items[i];
-			if (!it->pixels && old->items[i].pixels &&
-			    strcmp(old->items[i].media_key, it->media_key) == 0) {
-				it->pixels = old->items[i].pixels;
-				old->items[i].pixels = NULL;
-			}
-		}
-	}
 	r->pending = cfg;
 	pthread_mutex_unlock(&r->pending_mutex);
 	config_free(old);
@@ -682,15 +707,12 @@ static void apply_config(struct cpat_renderer *r, struct cpat_config *cfg)
 		struct cpat_item_cfg *it = &cfg->items[i];
 		struct cpat_gpu_item *g = &r->gpu[i];
 
-		if (str_differs(g->media_key, it->media_key)) {
-			if (g->texture)
-				gs_texture_destroy(g->texture);
-			g->texture = cpat_pixels_upload(it->pixels);
-			bfree(g->media_key);
-			g->media_key = bstrdup(it->media_key);
+		/* New artwork replaces the texture when the loader delivers
+		 * it, so a resized SVG never blinks out in between. */
+		if (!it->has_media) {
+			gs_texture_destroy(g->texture);
+			g->texture = NULL;
 		}
-		cpat_pixels_free(it->pixels);
-		it->pixels = NULL;
 
 		const char *uuid = it->kind == CITEM_SOURCE ? it->source_uuid : "";
 		const char *name = it->kind == CITEM_SOURCE ? it->source_name : "";
@@ -731,16 +753,27 @@ void cpat_renderer_tick(struct cpat_renderer *r, float seconds)
 	r->pending = NULL;
 	pthread_mutex_unlock(&r->pending_mutex);
 
+	struct cpat_pixels *media[MAX_ITEMS];
 	bool need_graphics = cfg != NULL;
-	for (int i = 0; i < MAX_ITEMS && !need_graphics; ++i) {
+	for (int i = 0; i < MAX_ITEMS; ++i) {
 		struct cpat_gpu_item *g = &r->gpu[i];
+		media[i] = cfx_loader_take(r->media, (size_t)i);
+		if (media[i])
+			need_graphics = true;
 		if (!g->source && ((g->source_uuid && *g->source_uuid) || (g->source_name && *g->source_name)))
-			need_graphics = g->resolve_wait <= 0.0f;
+			need_graphics |= g->resolve_wait <= 0.0f;
 	}
 	if (need_graphics) {
 		obs_enter_graphics();
 		if (cfg)
 			apply_config(r, cfg);
+		for (int i = 0; i < MAX_ITEMS; ++i) {
+			if (media[i]) {
+				gs_texture_destroy(r->gpu[i].texture);
+				r->gpu[i].texture = cpat_pixels_upload(media[i]);
+			}
+			cpat_pixels_free(media[i]);
+		}
 		/* Sources saved by name, or created after this pattern, are
 		 * looked up again about once a second until they appear. */
 		for (int i = 0; i < MAX_ITEMS; ++i) {
@@ -1082,6 +1115,7 @@ static void set_placement_defaults(struct cpat_renderer *r)
 	cfx_set_vec2(fx, P_LATTICE_DIR, 1.0f, 0.0f);
 	cfx_set_float(fx, P_ROW_FIRST, 0.0f);
 	cfx_set_float(fx, P_COL_COUNT, 1.0f);
+	cfx_set_float(fx, P_COL_STRIDE, 1.0f);
 	cfx_set_float(fx, P_ALONG_MIN, 0.0f);
 	cfx_set_float(fx, P_ROW_WRAP, 0.0f);
 	cfx_set_float(fx, P_PERP_FRAC, 0.0f);
@@ -1135,8 +1169,18 @@ static void draw_lattice_item(struct cpat_renderer *r, const struct item_draw *d
 	clat_visible_range((float)d->w, (float)d->h, ox, oy, dir_x, dir_y, cell, d->reach + wander + 1.0f, perp_frac,
 			   &rg);
 
-	double instances = (double)rg.row_count * (double)rg.col_count;
-	double owned = cfg->layout_mode == CLAYOUT_LAYERED ? instances : instances / (double)d->step_count;
+	/* The ordered shared layouts hand column c to item c mod step_count, so
+	 * each item's draw visits only its own columns. Random Grid picks per
+	 * cell, so its draws visit every cell and drop the ones they do not
+	 * own. (No stride without the uniform: effect files older than this.) */
+	const bool shared = cfg->layout_mode != CLAYOUT_LAYERED;
+	const bool random = cfg->layout_mode == CLAYOUT_GRID && cfg->grid_order != CGRID_ORDERED;
+	const bool strided = shared && !random && fx->params[P_COL_STRIDE];
+	const float stride = strided ? (float)d->step_count : 1.0f;
+	const float cols = ceilf(rg.col_count / stride);
+
+	double instances = (double)rg.row_count * (double)cols;
+	double owned = shared && !strided ? instances / (double)d->step_count : instances;
 	if (instances < 1.0 || instances > MAX_INSTANCES || !overdraw_ok(r, d->index, owned, &d->half, d->w, d->h))
 		return;
 
@@ -1144,7 +1188,8 @@ static void draw_lattice_item(struct cpat_renderer *r, const struct item_draw *d
 	cfx_set_vec2(fx, P_ORIGIN, ox, oy);
 	cfx_set_vec2(fx, P_LATTICE_DIR, dir_x, dir_y);
 	cfx_set_float(fx, P_ROW_FIRST, rg.row_first);
-	cfx_set_float(fx, P_COL_COUNT, rg.col_count);
+	cfx_set_float(fx, P_COL_COUNT, cols);
+	cfx_set_float(fx, P_COL_STRIDE, stride);
 	cfx_set_float(fx, P_ALONG_MIN, rg.along_min);
 	cfx_set_float(fx, P_ROW_WRAP, row_wrap);
 	cfx_set_float(fx, P_PERP_FRAC, perp_frac);
@@ -1291,9 +1336,12 @@ struct cpat_renderer *cpat_renderer_create(obs_source_t *owner, enum cpat_host h
 		bfree(r);
 		return NULL;
 	}
+	r->media = cfx_loader_create(MAX_ITEMS, media_free);
 	cfx_effect_load(&r->fx, "pattern.effect", param_names, P_COUNT);
 	cpat_settings_migrate(settings);
+	/* The first artwork is decoded here and now. */
 	cpat_renderer_update(r, settings);
+	r->created = true;
 	return r;
 }
 
@@ -1301,13 +1349,13 @@ void cpat_renderer_destroy(struct cpat_renderer *r)
 {
 	if (!r)
 		return;
+	cfx_loader_destroy(r->media);
 	obs_enter_graphics();
 	for (int i = 0; i < MAX_ITEMS; ++i) {
 		struct cpat_gpu_item *g = &r->gpu[i];
 		release_item_source(r, i);
 		if (g->texture)
 			gs_texture_destroy(g->texture);
-		bfree(g->media_key);
 		bfree(g->source_uuid);
 		bfree(g->source_name);
 	}

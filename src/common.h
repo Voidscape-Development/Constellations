@@ -30,7 +30,9 @@ struct cfx_effect {
 	size_t count;
 };
 
-/* Loads data/effects/<file> and resolves `names`. Enters graphics itself. */
+/* Compiles data/effects/<file>, logging why if it cannot. Enters graphics itself. */
+gs_effect_t *cfx_effect_open(const char *file);
+/* Opens data/effects/<file> and resolves `names`. */
 bool cfx_effect_load(struct cfx_effect *fx, const char *file, const char *const *names, size_t count);
 void cfx_effect_free(struct cfx_effect *fx);
 
@@ -60,6 +62,35 @@ static inline void cfx_set_vec4f(const struct cfx_effect *fx, size_t i, float x,
 	vec4_set(&v, x, y, z, w);
 	cfx_set_vec4(fx, i, &v);
 }
+
+/* Background work ------------------------------------------------------------
+ *
+ * Decoding an image or rasterizing text takes long enough to drop frames, and
+ * settings changes reach a video source on the graphics thread, so that work
+ * runs on one module-wide worker thread. A loader has a number of slots; each
+ * holds the result of its latest request until the graphics thread takes it,
+ * and a request overtaken by a newer one for the same slot is skipped or
+ * thrown away. */
+
+struct cfx_loader;
+typedef void *(*cfx_build_t)(void *arg);
+typedef void (*cfx_free_t)(void *ptr);
+
+void cfx_loader_init(void);
+void cfx_loader_shutdown(void);
+
+struct cfx_loader *cfx_loader_create(size_t slots, cfx_free_t free_result);
+/* Waits for any work still running for this loader, then frees what is left. */
+void cfx_loader_destroy(struct cfx_loader *l);
+/* Runs build(arg) on the worker, or here and now when `sync` is set (inside
+ * create, so a source never first appears without its artwork). `arg` is
+ * released with free_arg either way. */
+void cfx_loader_request(struct cfx_loader *l, size_t slot, cfx_build_t build, cfx_free_t free_arg, void *arg,
+			bool sync);
+/* Drops the slot's result and whatever is still being built for it. */
+void cfx_loader_cancel(struct cfx_loader *l, size_t slot);
+/* The slot's finished result, now the caller's to free, or NULL. */
+void *cfx_loader_take(struct cfx_loader *l, size_t slot);
 
 /* Drawing ------------------------------------------------------------------
  *

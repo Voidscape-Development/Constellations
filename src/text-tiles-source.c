@@ -12,7 +12,6 @@ the Free Software Foundation; either version 2 of the License, or
 #include <plugin-support.h>
 #include <util/dstr.h>
 #include <util/platform.h>
-#include <util/task.h>
 #include <util/threading.h>
 #include <math.h>
 #include <string.h>
@@ -27,7 +26,7 @@ the Free Software Foundation; either version 2 of the License, or
  *
  * The phrase and the separator are laid out and rasterized with Qt (any
  * installed font, through the standard OBS font picker) into signed distance
- * fields, on a loader thread whenever the text or font changes. One
+ * fields, on the loader thread whenever the text or font changes. One
  * full-canvas pass of text_tiles.effect repeats them along every row; filled
  * letters, outlines of any width and the anti-aliased edge all come from the
  * distance, so the text stays crisp at any rotation. The rows' positions are
@@ -119,12 +118,7 @@ struct ctt_text_request {
 	uint32_t flags;
 	float letter_spacing;
 	bool upper;
-	char *text, *sep; /* sep NULL when there is none */
-};
-
-/* The phrase and separator fields the loader produced. */
-struct ctt_raster {
-	struct ctt_glyphs text, sep;
+	char *text, *sep;
 };
 
 /* One uploaded field and where it lies in its layout box. */
@@ -154,15 +148,12 @@ struct ctt_source {
 	bool has_pal; /* pal holds the live palette this frame */
 	volatile long reset_motion;
 
-	/* Text rasterization. update() queues a request when the text or font
-	 * changed (raster_key remembers the last one; only update() reads it);
-	 * the loader thread builds the fields and leaves them in raster_ready,
-	 * and the next frame uploads them. A request overtaken by a newer one
-	 * is dropped. */
-	os_task_queue_t *loader;
-	volatile long raster_generation;
+	/* Text rasterization: update() asks the loader for new fields when
+	 * the text or font changed (raster_key is the last request; only
+	 * update() reads it), and the next frame uploads them. */
+	struct cfx_loader *loader;
 	char *raster_key;
-	struct ctt_raster *raster_ready; /* under mutex */
+	bool created;
 
 	/* Graphics thread. */
 	struct ctt_config cfg;
@@ -171,7 +162,11 @@ struct ctt_source {
 	struct ctt_frame frame;
 	struct ctt_field text_field, sep_field;
 	double *row_pos; /* px each row has moved right, index row + CTT_ROW_HALF */
+	struct ctt_row_rate *row_rate;
 	float *row_buf;
+	/* The layout is worked out once a frame, however often it is drawn. */
+	bool prepared, has_text;
+	uint32_t prepared_w, prepared_h;
 	gs_texture_t *row_tex;
 	/* Tone-on-tone blends with what is beneath the text, so it is drawn
 	 * with its base into this first; otherwise it would tint whatever the
@@ -202,17 +197,17 @@ static bool is_blank(const char *s)
 	return true;
 }
 
-static void raster_free(struct ctt_raster *r)
+void ctt_raster_free(void *raster)
 {
-	if (!r)
-		return;
+	struct ctt_raster *r = raster;
 	ctt_glyphs_free(&r->text);
 	ctt_glyphs_free(&r->sep);
 	bfree(r);
 }
 
-static void request_free(struct ctt_text_request *q)
+static void request_free(void *request)
 {
+	struct ctt_text_request *q = request;
 	bfree(q->face);
 	bfree(q->style);
 	bfree(q->text);
@@ -220,8 +215,9 @@ static void request_free(struct ctt_text_request *q)
 	bfree(q);
 }
 
-static struct ctt_raster *raster_build(const struct ctt_text_request *q)
+static void *raster_build(void *request)
 {
+	const struct ctt_text_request *q = request;
 	struct ctt_raster *r = bzalloc(sizeof(*r));
 	struct ctt_font font = {
 		.face = q->face,
@@ -231,74 +227,37 @@ static struct ctt_raster *raster_build(const struct ctt_text_request *q)
 		.letter_spacing = q->letter_spacing,
 	};
 	if (!ctt_raster_text(&font, q->text, q->upper, CTT_SDF_SPREAD, &r->text) && !is_blank(q->text))
-		obs_log(LOG_WARNING, "Text Tiles: could not lay out the text in font '%s'", q->face);
-	if (q->sep)
+		obs_log(LOG_WARNING, "could not lay out the text in font '%s'", q->face);
+	if (!is_blank(q->sep))
 		ctt_raster_text(&font, q->sep, q->upper, CTT_SDF_SPREAD, &r->sep);
 	return r;
 }
 
-/* Hands a finished raster to the next frame, unless a newer request has
- * overtaken it. Takes ownership. */
-static void raster_publish(struct ctt_source *s, struct ctt_raster *r, long generation)
+void ctt_raster_request(struct cfx_loader *loader, char **key, obs_data_t *settings, bool sync)
 {
-	struct ctt_raster *stale = r;
-	pthread_mutex_lock(&s->mutex);
-	if (os_atomic_load_long(&s->raster_generation) == generation) {
-		stale = s->raster_ready;
-		s->raster_ready = r;
-	}
-	pthread_mutex_unlock(&s->mutex);
-	raster_free(stale);
-}
+	struct ctt_text_request *q = bzalloc(sizeof(*q));
+	obs_data_t *font = obs_data_get_obj(settings, "font");
+	q->face = bstrdup(obs_data_get_string(font, "face"));
+	q->style = bstrdup(obs_data_get_string(font, "style"));
+	q->size = (int)obs_data_get_int(font, "size");
+	q->flags = (uint32_t)obs_data_get_int(font, "flags");
+	obs_data_release(font);
+	q->letter_spacing = (float)obs_data_get_double(settings, "letter_spacing");
+	q->upper = obs_data_get_bool(settings, "uppercase");
+	q->text = bstrdup(obs_data_get_string(settings, "text"));
+	q->sep = bstrdup(obs_data_get_string(settings, "separator"));
 
-struct ctt_raster_job {
-	struct ctt_source *s;
-	struct ctt_text_request *req;
-	long generation;
-};
-
-static void raster_task(void *param)
-{
-	struct ctt_raster_job *job = param;
-	struct ctt_source *s = job->s;
-	/* Superseded before it started, so not worth building. */
-	if (os_atomic_load_long(&s->raster_generation) == job->generation)
-		raster_publish(s, raster_build(job->req), job->generation);
-	request_free(job->req);
-	bfree(job);
-}
-
-/* Starts rasterizing `q` (taking ownership) unless it is what was last
- * requested. Before the loader exists, inside create, it is built there and
- * then, so the source never first appears without its text. */
-static void raster_request(struct ctt_source *s, struct ctt_text_request *q)
-{
-	struct dstr key = {0};
-	dstr_printf(&key, "%s\n%s\n%d\n%u\n%g\n%d\n%s\n%s", q->face, q->style, q->size, q->flags,
-		    (double)q->letter_spacing, q->upper, q->text, q->sep ? q->sep : "");
-	if (s->raster_key && strcmp(s->raster_key, key.array) == 0) {
-		dstr_free(&key);
+	struct dstr k = {0};
+	dstr_printf(&k, "%s\n%s\n%d\n%u\n%g\n%d\n%s\n%s", q->face, q->style, q->size, q->flags,
+		    (double)q->letter_spacing, q->upper, q->text, q->sep);
+	if (*key && strcmp(*key, k.array) == 0) {
+		dstr_free(&k);
 		request_free(q);
 		return;
 	}
-	bfree(s->raster_key);
-	s->raster_key = bstrdup(key.array);
-	dstr_free(&key);
-
-	long generation = os_atomic_inc_long(&s->raster_generation);
-	if (!s->loader) {
-		raster_publish(s, raster_build(q), generation);
-		request_free(q);
-		return;
-	}
-	struct ctt_raster_job *job = bzalloc(sizeof(*job));
-	job->s = s;
-	job->req = q;
-	job->generation = generation;
-	if (!os_task_queue_queue_task(s->loader, raster_task, job)) {
-		request_free(q);
-		bfree(job);
-	}
+	bfree(*key);
+	*key = k.array;
+	cfx_loader_request(loader, 0, raster_build, request_free, q, sync);
 }
 
 /* ------------------------------------------------------------ settings */
@@ -317,19 +276,7 @@ static void ctt_update(void *data, obs_data_t *settings)
 			c.height = 1080;
 	}
 
-	struct ctt_text_request *q = bzalloc(sizeof(*q));
-	obs_data_t *font = obs_data_get_obj(settings, "font");
-	q->face = bstrdup(obs_data_get_string(font, "face"));
-	q->style = bstrdup(obs_data_get_string(font, "style"));
-	q->size = (int)obs_data_get_int(font, "size");
-	q->flags = (uint32_t)obs_data_get_int(font, "flags");
-	obs_data_release(font);
-	q->letter_spacing = (float)obs_data_get_double(settings, "letter_spacing");
-	q->upper = obs_data_get_bool(settings, "uppercase");
-	q->text = bstrdup(obs_data_get_string(settings, "text"));
-	const char *sep = obs_data_get_string(settings, "separator");
-	q->sep = is_blank(sep) ? NULL : bstrdup(sep);
-	raster_request(s, q);
+	ctt_raster_request(s->loader, &s->raster_key, settings, !s->created);
 
 	c.word_gap = (float)obs_data_get_double(settings, "word_gap");
 	if (c.word_gap < 0.0f)
@@ -392,16 +339,18 @@ static void *ctt_create_common(obs_data_t *settings, obs_source_t *source, bool 
 		return NULL;
 	}
 	s->row_pos = bzalloc(sizeof(double) * CTT_ROW_SLOTS);
+	s->row_rate = bzalloc(sizeof(struct ctt_row_rate) * CTT_ROW_SLOTS);
 	s->row_buf = bzalloc(sizeof(float) * CTT_ROW_SLOTS);
+	s->loader = cfx_loader_create(1, ctt_raster_free);
 
 	if (cfx_effect_load(&s->fx, "text_tiles.effect", param_names, P_COUNT)) {
 		obs_enter_graphics();
 		s->row_tex = gs_texture_create(CTT_ROW_SLOTS, 1, GS_R32F, 1, NULL, GS_DYNAMIC);
 		obs_leave_graphics();
 	}
-	/* The first raster is built here, before the loader exists. */
+	/* The first raster is built here and now. */
 	ctt_update(s, settings);
-	s->loader = os_task_queue_create();
+	s->created = true;
 	return s;
 }
 
@@ -418,10 +367,7 @@ static void *ctt_filter_create(obs_data_t *settings, obs_source_t *source)
 static void ctt_destroy(void *data)
 {
 	struct ctt_source *s = data;
-	/* Runs any raster still queued to completion first, so nothing is
-	 * left to write into the struct once it is gone. */
-	os_task_queue_destroy(s->loader);
-	raster_free(s->raster_ready);
+	cfx_loader_destroy(s->loader);
 	obs_enter_graphics();
 	gs_texture_destroy(s->text_field.tex);
 	gs_texture_destroy(s->sep_field.tex);
@@ -431,6 +377,7 @@ static void ctt_destroy(void *data)
 	cfx_effect_free(&s->fx);
 	bfree(s->raster_key);
 	bfree(s->row_pos);
+	bfree(s->row_rate);
 	bfree(s->row_buf);
 	pthread_mutex_destroy(&s->mutex);
 	bfree(s);
@@ -442,19 +389,25 @@ static void ctt_tick(void *data, float seconds)
 {
 	struct ctt_source *s = data;
 	pthread_mutex_lock(&s->mutex);
-	if (s->has_pending) {
+	bool changed = s->has_pending;
+	if (changed) {
 		s->cfg = s->pending;
 		s->has_pending = false;
 	}
 	pthread_mutex_unlock(&s->mutex);
 	s->has_pal = cpal_get(s->cfg.palette, s->pal);
+	s->prepared = false;
+
+	const struct ctt_motion *m = &s->cfg.motion;
+	if (changed)
+		for (int i = 0; i < CTT_ROW_SLOTS; ++i)
+			ctt_row_rate_init(m, i - CTT_ROW_HALF, &s->row_rate[i]);
 
 	if (os_atomic_set_long(&s->reset_motion, 0)) {
 		memset(s->row_pos, 0, sizeof(double) * CTT_ROW_SLOTS);
 		s->clock = 0.0;
 	}
 
-	const struct ctt_motion *m = &s->cfg.motion;
 	if (m->speed == 0.0)
 		return;
 	/* Integrated rather than computed from the clock, so changing a speed
@@ -462,7 +415,7 @@ static void ctt_tick(void *data, float seconds)
 	double dt = (double)seconds;
 	s->clock += dt;
 	for (int i = 0; i < CTT_ROW_SLOTS; ++i) {
-		double pos = s->row_pos[i] + ctt_row_speed(m, i - CTT_ROW_HALF, s->clock) * dt;
+		double pos = s->row_pos[i] + ctt_row_rate_at(&s->row_rate[i], s->clock) * dt;
 		/* Wrapping by the period changes nothing on screen and keeps
 		 * the value small and precise. */
 		s->row_pos[i] = s->last_period > 0.0 ? ctt_wrap(pos, s->last_period) : pos;
@@ -488,20 +441,15 @@ static void field_upload(struct ctt_field *f, const struct ctt_glyphs *g)
 /* Uploads a raster the loader has finished, if there is one. */
 static void ctt_take_raster(struct ctt_source *s)
 {
-	pthread_mutex_lock(&s->mutex);
-	struct ctt_raster *r = s->raster_ready;
-	s->raster_ready = NULL;
-	pthread_mutex_unlock(&s->mutex);
+	struct ctt_raster *r = cfx_loader_take(s->loader, 0);
 	if (!r)
 		return;
 	field_upload(&s->text_field, &r->text);
 	field_upload(&s->sep_field, &r->sep);
-	raster_free(r);
+	ctt_raster_free(r);
 }
 
-/* Works out this frame's row layout into s->frame and uploads the rows'
- * offsets. False when there is no text to draw. */
-static bool ctt_prepare(struct ctt_source *s, uint32_t width, uint32_t height)
+static bool ctt_layout(struct ctt_source *s, uint32_t width, uint32_t height)
 {
 	const struct ctt_config *c = &s->cfg;
 	struct ctt_frame *f = &s->frame;
@@ -546,6 +494,20 @@ static bool ctt_prepare(struct ctt_source *s, uint32_t width, uint32_t height)
 	f->period = (float)period;
 	f->has_sep = has_sep;
 	return true;
+}
+
+/* Works out this frame's row layout into s->frame and uploads the rows'
+ * offsets, the first time the frame is drawn at this size. False when there
+ * is no text to draw. */
+static bool ctt_prepare(struct ctt_source *s, uint32_t width, uint32_t height)
+{
+	if (!s->prepared || s->prepared_w != width || s->prepared_h != height) {
+		s->has_text = ctt_layout(s, width, height);
+		s->prepared = true;
+		s->prepared_w = width;
+		s->prepared_h = height;
+	}
+	return s->has_text;
 }
 
 /* Uniforms are set right before each technique is drawn: ending a technique
