@@ -101,7 +101,7 @@ float4 PSTiles(VertData v_in) : TARGET
 
 		/* over the tile colour, so a see-through source still hides
 		 * the scenes swapping underneath */
-		if (fill_scale.x > 0.0) {
+		if (fill_scale.x > 0.0 && tile.cov > 0.0) {
 			float4 fill = fill_tex.SampleLevel(textureSampler, (uv - 0.5) * fill_scale + 0.5, 0.0);
 			inside = fill + inside * (1.0 - fill.a);
 		}

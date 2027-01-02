@@ -236,7 +236,8 @@ static void child_release(struct cfx_child *c)
 
 void cfx_child_sync(struct cfx_child *c, obs_source_t *owner, const char *uuid, bool show, bool active)
 {
-	if (strcmp(c->uuid, uuid) != 0) {
+	/* a deleted source is let go, and picked up again if it is restored */
+	if (strcmp(c->uuid, uuid) != 0 || (c->source && obs_weak_source_expired(c->source))) {
 		child_release(c);
 		snprintf(c->uuid, sizeof(c->uuid), "%s", uuid);
 	}
@@ -275,6 +276,7 @@ gs_texture_t *cfx_child_render(struct cfx_child *c)
 		gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
 		gs_ortho(0.0f, (float)w, 0.0f, (float)h, -100.0f, 100.0f);
 		gs_blend_state_push();
+		gs_enable_blending(true);
 		gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 		obs_source_video_render(src);
 		gs_blend_state_pop();

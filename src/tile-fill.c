@@ -180,15 +180,16 @@ static struct cfill_config cfill_snapshot(struct cfill *s)
 	return c;
 }
 
-/* A filter is shown when the source it is on is. */
+/* A filter is shown when the source it is on is. Until it is on one there is
+ * nothing to check a Tile Source against for drawing itself, so it waits. */
 static void cfill_tick(void *data, float seconds)
 {
 	UNUSED_PARAMETER(seconds);
 	struct cfill *s = data;
 	struct cfill_config c = cfill_snapshot(s);
 	obs_source_t *owner = s->kind == CFILL_SOURCE ? s->self : obs_filter_get_parent(s->self);
-	cfx_child_sync(&s->child, owner, c.tile_source, owner && obs_source_showing(owner),
-		       owner && obs_source_active(owner));
+	if (owner)
+		cfx_child_sync(&s->child, owner, c.tile_source, obs_source_showing(owner), obs_source_active(owner));
 }
 
 static void cfill_set_int(const struct cfx_effect *fx, size_t i, int v)

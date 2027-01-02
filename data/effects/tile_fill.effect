@@ -79,7 +79,10 @@ float4 PSFill(VertData v_in) : TARGET
 	// hold when they need no gradients (see tiles_transition.effect)
 	if (content > 2.5 || content < 0.5) {
 		// premultiplied over, so see-through tiles and grout show the source
-		float4 tiles = tile_grouted(tile, tile_inside(tile, uv)) * tile.cov;
+		// an empty tile skips the Tile Source fetch
+		float4 tiles = float4(0.0, 0.0, 0.0, 0.0);
+		if (tile.cov > 0.0)
+			tiles = tile_grouted(tile, tile_inside(tile, uv)) * tile.cov;
 		if (content > 2.5)
 			return tiles;
 		return tiles + image.SampleLevel(textureSampler, uv, 0.0) * (1.0 - tiles.a);
