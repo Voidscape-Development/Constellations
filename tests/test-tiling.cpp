@@ -674,6 +674,10 @@ static void test_grout_stays_inside_the_tile(void)
 			if (grouted.metric < 0.5f / grouted.aa && grouted.aa <= 2.0f)
 				check(grouted.body == 1.0f, "%s: grout reaches metric %.3f", shape_name(shape),
 				      grouted.metric);
+			/* circles are grouted from where they touch, not where they overlap */
+			if (shape == TILES_SHAPE_CIRCLE && grouted.metric > 0.8660254f)
+				check(grouted.body == 0.0f, "circle: no grout past the touching circle, at metric %.3f",
+				      grouted.metric);
 			if (grouted.metric > 1.0f - 0.2f * grouted.aa && grouted.metric <= 1.0f)
 				check(grouted.body == 0.0f, "%s: no grout at metric %.3f", shape_name(shape),
 				      grouted.metric);

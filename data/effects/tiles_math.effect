@@ -544,8 +544,12 @@ Tile eval_tile(float2 centre_lat, float metric, float aa)
 	/* Grout is a border the tile carries and scales with: the outer
 	 * `grout` of its metric, widened per cell like the ramp so it stays
 	 * the same width in pixels across mixed tile sizes. Coverage is
-	 * untouched, so a full tile still closes on its neighbours. */
-	tile.body = (grout > 0.0) ? tile_coverage(metric, tile.s * max(1.0 - grout * aa, 0.0), aa) : 1.0;
+	 * untouched, so a full tile still closes on its neighbours. Circles
+	 * overlap to do that, so theirs is measured in from the circle that
+	 * just touches its neighbours, sqrt(3)/2 of the way out, and any grout
+	 * at all parts them. */
+	float rim = (shape == 1) ? 0.8660254 : 1.0;
+	tile.body = (grout > 0.0) ? tile_coverage(metric, tile.s * rim * max(1.0 - grout * aa, 0.0), aa) : 1.0;
 	return tile;
 }
 
