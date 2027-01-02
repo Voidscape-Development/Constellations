@@ -64,6 +64,10 @@ enum tiles_direction {
 	TILES_DIR_MIRRORED_IN = 2,
 	TILES_DIR_MIRRORED_OUT = 3,
 	TILES_DIR_ANGLE = 4,
+	/* Shape Fill and Dissolve only: the sweep follows a forming shape */
+	TILES_DIR_RECT = 5,
+	TILES_DIR_ELLIPSE = 6,
+	TILES_DIR_STAR = 7,
 };
 
 #define TILES_DIRECTION_COUNT 5
@@ -95,6 +99,20 @@ float tiles_edge_width(int shape, float tile_px);
  */
 void tiles_sweep_extent(int direction, float angle, float origin_x, float origin_y, float cx, float cy, float pad,
 			float dir[2], float range[2]);
+
+/*
+ * The forming shapes of Shape Fill and Dissolve. `dir` is the cos and sin of
+ * the shape's rotation and `form` its x and y stretch followed by the star's
+ * two terms, as the effect's dir_vec and form. tiles_star_form() fills those
+ * two in for a star with `points` points whose inner corners sit at `inner` of
+ * its radius; cos(pi / points) or more makes it a regular polygon. The gauge
+ * mirrors the effect's form_gauge(); the extent is the largest gauge on the canvas grown
+ * by `pad`, which is the span the sweep has to cover.
+ */
+void tiles_star_form(float points, float inner, float form[4]);
+float tiles_form_gauge(int direction, const float dir[2], const float form[4], float dx, float dy);
+float tiles_form_extent(int direction, const float dir[2], const float form[4], float origin_x, float origin_y,
+			float cx, float cy, float pad);
 
 /* The wave has to grow, hold and shrink inside the same sweep, so a band and
  * tile duration that would not fit are scaled down together until they do.

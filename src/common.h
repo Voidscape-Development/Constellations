@@ -119,6 +119,31 @@ void cfx_color_linear(struct vec4 *out, uint32_t rgba);
 enum gs_color_space cfx_filter_color_space(obs_source_t *filter);
 bool cfx_filter_begin(obs_source_t *filter, enum obs_allow_direct_render allow_direct);
 
+/* Child sources -------------------------------------------------------------
+ *
+ * Another source drawn into a texture each frame, for a tile or a transition
+ * to show. It is named by UUID and looked up again every sync until it exists
+ * (a scene collection may load it later), and holds showing/active refs on it
+ * while asked to, so media plays and browser sources render. Sync and render
+ * run on the graphics thread. */
+
+struct cfx_child {
+	char uuid[64];
+	obs_weak_source_t *source;
+	gs_texrender_t *texrender;
+	bool shown, active, rendering;
+};
+
+/* Points the child at `uuid` (empty for none), refusing a source that is or
+ * contains `owner`, and takes or drops its refs to match `show` and `active`. */
+void cfx_child_sync(struct cfx_child *c, obs_source_t *owner, const char *uuid, bool show, bool active);
+/* The source's frame as nonlinear premultiplied RGBA at its own size, or NULL. */
+gs_texture_t *cfx_child_render(struct cfx_child *c);
+/* x and y scale about the centre that makes a texture cover a w x h canvas
+ * without distortion, cropping whichever side overhangs. */
+void cfx_cover_scale(gs_texture_t *tex, float w, float h, float scale[2]);
+void cfx_child_free(struct cfx_child *c);
+
 /* Properties ---------------------------------------------------------------*/
 
 /* Sets visibility and reports whether it changed. Modified callbacks return

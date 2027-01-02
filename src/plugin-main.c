@@ -55,6 +55,7 @@ bool obs_module_load(void)
 	constellations_register_blueprint();
 	constellations_register_pattern_border();
 	constellations_register_mosaic();
+	constellations_register_tile_fill();
 #ifdef CONSTELLATIONS_HAS_QT
 	constellations_register_text_tiles();
 #endif

@@ -57,6 +57,7 @@ target_sources(
     src/nanosvg-impl.c
     src/transition-common.c
     src/presets.c
+    src/tile-fill.c
     src/tiles-math.c
     src/tiles-transition.c
     src/vortex-math.c

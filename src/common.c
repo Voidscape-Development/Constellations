@@ -221,6 +221,91 @@ bool cfx_filter_begin(obs_source_t *filter, enum obs_allow_direct_render allow_d
 								allow_direct);
 }
 
+static void child_release(struct cfx_child *c)
+{
+	obs_source_t *src = c->source ? obs_weak_source_get_source(c->source) : NULL;
+	if (src && c->shown)
+		obs_source_dec_showing(src);
+	if (src && c->active)
+		obs_source_dec_active(src);
+	obs_source_release(src);
+	obs_weak_source_release(c->source);
+	c->source = NULL;
+	c->shown = c->active = false;
+}
+
+void cfx_child_sync(struct cfx_child *c, obs_source_t *owner, const char *uuid, bool show, bool active)
+{
+	/* a deleted source is let go, and picked up again if it is restored */
+	if (strcmp(c->uuid, uuid) != 0 || (c->source && obs_weak_source_expired(c->source))) {
+		child_release(c);
+		snprintf(c->uuid, sizeof(c->uuid), "%s", uuid);
+	}
+	if (!*c->uuid || (c->source && show == c->shown && active == c->active))
+		return;
+
+	obs_source_t *src = c->source ? obs_weak_source_get_source(c->source) : obs_get_source_by_uuid(c->uuid);
+	if (!c->source && src && !cfx_source_contains(src, owner))
+		c->source = obs_source_get_weak_source(src);
+	if (src && c->source) {
+		if (show != c->shown)
+			(show ? obs_source_inc_showing : obs_source_dec_showing)(src);
+		if (active != c->active)
+			(active ? obs_source_inc_active : obs_source_dec_active)(src);
+		c->shown = show;
+		c->active = active;
+	}
+	obs_source_release(src);
+}
+
+gs_texture_t *cfx_child_render(struct cfx_child *c)
+{
+	/* `rendering` stops a source that draws this one from recursing */
+	obs_source_t *src = c->source && !c->rendering ? obs_weak_source_get_source(c->source) : NULL;
+	uint32_t w = obs_source_get_width(src), h = obs_source_get_height(src);
+	gs_texture_t *tex = NULL;
+
+	if (src && w && h && !c->texrender)
+		c->texrender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	if (src && w && h)
+		gs_texrender_reset(c->texrender);
+	c->rendering = true;
+	if (src && w && h && gs_texrender_begin(c->texrender, w, h)) {
+		struct vec4 clear;
+		vec4_zero(&clear);
+		gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+		gs_ortho(0.0f, (float)w, 0.0f, (float)h, -100.0f, 100.0f);
+		gs_blend_state_push();
+		gs_enable_blending(true);
+		gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+		obs_source_video_render(src);
+		gs_blend_state_pop();
+		gs_texrender_end(c->texrender);
+		tex = gs_texrender_get_texture(c->texrender);
+	}
+	c->rendering = false;
+	obs_source_release(src);
+	return tex;
+}
+
+void cfx_cover_scale(gs_texture_t *tex, float w, float h, float scale[2])
+{
+	float ratio = tex ? (w * (float)gs_texture_get_height(tex)) / (h * (float)gs_texture_get_width(tex)) : 0.0f;
+	scale[0] = tex ? fminf(ratio, 1.0f) : 0.0f;
+	scale[1] = tex ? fminf(1.0f / ratio, 1.0f) : 0.0f;
+}
+
+void cfx_child_free(struct cfx_child *c)
+{
+	child_release(c);
+	if (c->texrender) {
+		obs_enter_graphics();
+		gs_texrender_destroy(c->texrender);
+		obs_leave_graphics();
+		c->texrender = NULL;
+	}
+}
+
 bool cfx_set_visible(obs_properties_t *props, const char *name, bool visible)
 {
 	obs_property_t *p = obs_properties_get(props, name);

@@ -53,8 +53,11 @@ float2 origin_px;
 float2 grid_rot;
 float2 dir_vec;
 float2 dir_range;
+float4 form;
 float4 color_a;
 float4 color_b;
+float4 grout_color;
+float grout;
 float progress;
 float tile_px;
 float edge;
@@ -583,6 +586,106 @@ static void test_sweep_completes(void)
 	}
 }
 
+/* The forming shapes of Shape Fill and Dissolve make the same promise, inside
+ * out and outside in, and the range they get it from is worked out on the CPU
+ * by a mirror of the effect's gauge. */
+static void test_forms_complete(void)
+{
+	const float origins[][2] = {{960.0f, 540.0f}, {0.0f, 0.0f}, {-600.0f, 300.0f}, {2400.0f, 1300.0f}};
+	/* direction, points, inner radius: rectangle, ellipse, diamond, hexagon, two stars */
+	const float forms[][3] = {{5, 0, 0}, {6, 0, 0}, {7, 4, 1.0f}, {7, 6, 1.0f}, {7, 5, 0.45f}, {7, 9, 0.2f}};
+	const float angles[] = {0.0f, 33.0f, 214.0f};
+
+	for (int shape = 0; shape < TILES_SHAPE_COUNT; shape += 3) {
+		for (const float *f : forms) {
+			for (const float *o : origins) {
+				for (float angle : angles) {
+					const float dir[2] = {cosf(angle * (float)M_PI / 180.0f),
+							      sinf(angle * (float)M_PI / 180.0f)};
+					float form[4] = {1080.0f / 1920.0f, 1.0f, 0.0f, 0.0f};
+					float lowest = FLT_MAX, highest = -FLT_MAX, drift = 0.0f, extent;
+
+					if (f[1] > 0.0f)
+						tiles_star_form(f[1], f[2], form);
+					use(make_grid(shape, 96.0f, o[0], o[1], 0.0f));
+					extent = tiles_form_extent((int)f[0], dir, form, o[0], o[1], 1920.0f, 1080.0f,
+								   tiles_circumradius(shape, 96.0f));
+					effect::direction = (int)f[0];
+					effect::dir_vec = float2(dir[0], dir[1]);
+					effect::form = hlsl::float4(form[0], form[1], form[2], form[3]);
+					effect::dir_range = float2(extent, -extent);
+
+					for (float py = 0.0f; py <= 1080.0f; py += 9.0f) {
+						for (float px = 0.0f; px <= 1920.0f; px += 9.0f) {
+							Cell cell = effect::resolve_tile(
+								effect::to_lattice(float2(px, py)));
+							float2 c =
+								effect::from_lattice(cell.centre) - effect::origin_px;
+							float g = effect::form_gauge(c);
+							float d = effect::sweep_position(c + effect::origin_px);
+
+							drift = fmaxf(drift,
+								      fabsf(g - tiles_form_gauge((int)f[0], dir, form,
+												 c.x, c.y)));
+							lowest = fminf(lowest, d);
+							highest = fmaxf(highest, d);
+						}
+					}
+
+					check(drift <= extent * 1e-4f,
+					      "form %g/%g: the CPU gauge is %.3f px off the effect's", f[0], f[1],
+					      drift);
+					check(lowest >= -1e-4f && highest <= 1.0f + 1e-4f,
+					      "form %g/%g at %.0f deg from origin %.0f/%.0f puts a tile at %.4f..%.4f, "
+					      "outside 0..1",
+					      f[0], f[1], angle, o[0], o[1], lowest, highest);
+				}
+			}
+		}
+	}
+}
+
+/* Grout is a border inside the tile: it takes the rim of a grown tile and
+ * leaves the middle, and never changes what the tile covers. */
+static void test_grout_stays_inside_the_tile(void)
+{
+	effect::mode = TILES_MODE_KEYHOLE;
+	effect::invert = false;
+	effect::tile_dur = 1.0f;
+	effect::progress = 1.0f;
+	effect::randomness = 0.0f;
+
+	for (int shape = 0; shape < TILES_SHAPE_COUNT; shape++) {
+		use(make_grid(shape, 96.0f, 960.0f, 540.0f, 7.0f));
+		use_sweep(TILES_DIR_INSIDE_OUT, 0.0f, 1920.0f, 1080.0f);
+		effect::edge = tiles_edge_width(shape, 96.0f);
+
+		for (int i = 0; i < 20000; i++) {
+			float2 q = effect::to_lattice(random_pixel());
+			effect::Tile plain, grouted;
+
+			effect::grout = 0.0f;
+			plain = effect::best_tile(q);
+			effect::grout = 0.25f;
+			grouted = effect::best_tile(q);
+
+			check(plain.body == 1.0f && grouted.cov == plain.cov, "%s: grout changed a tile's coverage",
+			      shape_name(shape));
+			if (grouted.metric < 0.5f / grouted.aa && grouted.aa <= 2.0f)
+				check(grouted.body == 1.0f, "%s: grout reaches metric %.3f", shape_name(shape),
+				      grouted.metric);
+			/* circles are grouted from where they touch, not where they overlap */
+			if (shape == TILES_SHAPE_CIRCLE && grouted.metric > 0.8660254f)
+				check(grouted.body == 0.0f, "circle: no grout past the touching circle, at metric %.3f",
+				      grouted.metric);
+			if (grouted.metric > 1.0f - 0.2f * grouted.aa && grouted.metric <= 1.0f)
+				check(grouted.body == 0.0f, "%s: no grout at metric %.3f", shape_name(shape),
+				      grouted.metric);
+		}
+	}
+	effect::grout = 0.0f;
+}
+
 /* Cover has to be completely opaque either side of the halfway point, where
  * the scenes are swapped underneath it - for every tile, both ways out. */
 static void test_cover_is_opaque_at_the_switch(void)
@@ -746,6 +849,8 @@ int main(void)
 	test_circumradius_covers_the_tile();
 	test_ramp_matches_the_metric();
 	test_sweep_completes();
+	test_forms_complete();
+	test_grout_stays_inside_the_tile();
 	test_cover_is_opaque_at_the_switch();
 	test_wave_fits_the_sweep();
 	test_growth_is_evenly_paced();

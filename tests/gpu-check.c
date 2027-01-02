@@ -127,6 +127,7 @@ static void draw(int mode, int shape, int direction, float t, float angle_deg, f
 	gs_effect_set_vec2(P("grid_rot"), &grid_rot);
 	gs_effect_set_vec2(P("dir_vec"), &dir);
 	gs_effect_set_vec2(P("dir_range"), &range);
+	gs_effect_set_vec2(P("fill_scale"), &(struct vec2){0});
 	gs_effect_set_vec4(P("color_a"), &green);
 	gs_effect_set_vec4(P("color_b"), &green);
 	gs_effect_set_float(P("progress"), t);
@@ -136,6 +137,8 @@ static void draw(int mode, int shape, int direction, float t, float angle_deg, f
 	gs_effect_set_float(P("band"), band);
 	gs_effect_set_float(P("randomness"), 0.0f);
 	gs_effect_set_float(P("variation"), 0.0f);
+	gs_effect_set_float(P("grout"), 0.0f);
+	gs_effect_set_vec4(P("grout_color"), &green);
 	gs_effect_set_int(P("easing"), 0); /* linear order, so t maps straight to the sweep */
 	gs_effect_set_int(P("mode"), mode);
 	gs_effect_set_int(P("shape"), shape);
