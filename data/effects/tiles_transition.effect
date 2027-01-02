@@ -39,7 +39,7 @@ uniform float2 origin_px;  /* tiling origin, pixels */
 uniform float2 grid_rot;   /* cos/sin of the lattice rotation */
 uniform float2 dir_vec;    /* sweep axis, unit length */
 uniform float2 dir_range;  /* x: projection minimum, y: projection span */
-uniform float4 form = {1.0, 1.0, 4.0, 0.5}; /* forming shape, Shape Fill and Dissolve only */
+uniform float4 form = {1.0, 1.0, 0.7853982, 1.0}; /* forming shape, Shape Fill and Dissolve only */
 
 uniform float4 color_a;    /* gradient start */
 uniform float4 color_b;    /* gradient end */

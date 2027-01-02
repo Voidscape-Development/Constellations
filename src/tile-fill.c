@@ -164,7 +164,7 @@ static void cfill_destroy(void *data)
 	bfree(s);
 }
 
-static struct cfill_config cfill_config(struct cfill *s)
+static struct cfill_config cfill_snapshot(struct cfill *s)
 {
 	pthread_mutex_lock(&s->mutex);
 	struct cfill_config c = s->cfg;
@@ -190,7 +190,7 @@ static void cfill_set_uniforms(const struct cfill *s, const struct cfill_config 
 	const struct cfx_effect *fx = &s->fx;
 	float ox = c->origin_x * w, oy = c->origin_y * h;
 	float pad = tiles_circumradius(c->shape, c->tile_px);
-	float dir[2], range[2], form[4] = {1.0f, 1.0f, 4.0f, 0.5f};
+	float dir[2], range[2], form[4] = {1.0f, 1.0f, 0.7853982f, 1.0f};
 	int direction;
 
 	if (c->form >= CFILL_FORM_ANGLE) {
@@ -200,24 +200,19 @@ static void cfill_set_uniforms(const struct cfill *s, const struct cfill_config 
 							   : TILES_DIR_MIRRORED_OUT;
 		tiles_sweep_extent(direction, c->angle, ox, oy, w, h, pad, dir, range);
 	} else {
-		/* polygons and stars stand on a point at 0 degrees */
-		bool pointed = c->form >= CFILL_FORM_DIAMOND;
-		float rot = c->angle - (pointed ? (float)(M_PI / 2.0) : 0.0f);
-		float sides = c->form == CFILL_FORM_DIAMOND ? 4.0f : (float)(c->sides < 3 ? 3 : c->sides);
-		float flat = cosf((float)M_PI / sides); /* inner radius that makes the star a polygon */
-
 		direction = c->form == CFILL_FORM_RECT     ? TILES_DIR_RECT
 			    : c->form == CFILL_FORM_CIRCLE ? TILES_DIR_ELLIPSE
 							   : TILES_DIR_STAR;
-		dir[0] = cosf(rot);
-		dir[1] = sinf(rot);
+		dir[0] = cosf(c->angle);
+		dir[1] = sinf(c->angle);
 		/* a rectangle always follows the canvas, so it closes on all four sides at once */
 		if (c->stretch || c->form == CFILL_FORM_RECT) {
 			form[0] = fminf(w, h) / w;
 			form[1] = fminf(w, h) / h;
 		}
-		form[2] = sides;
-		form[3] = c->form == CFILL_FORM_STAR ? fminf(fmaxf(c->inner, 0.05f), flat) : flat;
+		/* an inner radius of 1 is clamped to the one that makes a polygon */
+		tiles_star_form(c->form == CFILL_FORM_DIAMOND ? 4.0f : (float)(c->sides < 3 ? 3 : c->sides),
+				c->form == CFILL_FORM_STAR ? fmaxf(c->inner, 0.05f) : 1.0f, form);
 
 		float extent = tiles_form_extent(direction, dir, form, ox, oy, w, h, pad);
 		range[0] = c->outside_in ? extent : 0.0f;
@@ -259,8 +254,8 @@ static void cfill_source_render(void *data, gs_effect_t *effect)
 {
 	UNUSED_PARAMETER(effect);
 	struct cfill *s = data;
-	struct cfill_config c = cfill_config(s);
-	if (!s->fx.effect || c.width == 0 || c.height == 0)
+	struct cfill_config c = cfill_snapshot(s);
+	if (!s->fx.effect || c.width == 0 || c.height == 0 || c.progress <= 0.0f)
 		return;
 
 	cfill_set_uniforms(s, &c, (float)c.width, (float)c.height);
@@ -275,17 +270,22 @@ static void cfill_filter_render(void *data, gs_effect_t *effect)
 {
 	UNUSED_PARAMETER(effect);
 	struct cfill *s = data;
-	struct cfill_config c = cfill_config(s);
+	struct cfill_config c = cfill_snapshot(s);
 	obs_source_t *target = obs_filter_get_target(s->self);
 	uint32_t w = target ? obs_source_get_base_width(target) : 0;
 	uint32_t h = target ? obs_source_get_base_height(target) : 0;
-	/* nothing dissolved or drawn over the source yet: leave it untouched */
-	bool idle = c.progress <= 0.0f &&
-		    (c.content == CFILL_COLOR_OVER || (s->kind == CFILL_DISSOLVE && c.grout_px <= 0.0f));
-	if (!s->fx.effect || w == 0 || h == 0 || idle) {
+	/* Every tile is spent at 0 and whole at 1, which needs no shader: with
+	 * no tiles, color tiles leave the source alone and source tiles show
+	 * nothing of it, so it is not even rendered; whole source tiles with
+	 * no grout are the source as it is. */
+	float tiles = s->kind == CFILL_DISSOLVE ? 1.0f - c.progress : c.progress;
+	bool untouched = c.content == CFILL_COLOR_OVER ? tiles <= 0.0f : tiles >= 1.0f && c.grout_px <= 0.0f;
+	if (!s->fx.effect || w == 0 || h == 0 || untouched) {
 		obs_source_skip_video_filter(s->self);
 		return;
 	}
+	if (tiles <= 0.0f)
+		return;
 	if (!cfx_filter_begin(s->self, OBS_NO_DIRECT_RENDERING))
 		return;
 	cfill_set_uniforms(s, &c, (float)w, (float)h);
@@ -301,12 +301,12 @@ static enum gs_color_space cfill_color_space(void *data, size_t count, const enu
 
 static uint32_t cfill_width(void *data)
 {
-	return cfill_config(data).width;
+	return cfill_snapshot(data).width;
 }
 
 static uint32_t cfill_height(void *data)
 {
-	return cfill_config(data).height;
+	return cfill_snapshot(data).height;
 }
 
 static bool cfill_modified(obs_properties_t *props, obs_property_t *p, obs_data_t *settings)
@@ -316,7 +316,10 @@ static bool cfill_modified(obs_properties_t *props, obs_property_t *p, obs_data_
 	bool shaped = form >= CFILL_FORM_CIRCLE && form <= CFILL_FORM_STAR;
 	bool colored = obs_data_get_int(settings, "content") == CFILL_COLOR_OVER;
 	bool changed = cfx_set_visible(props, "direction", form != CFILL_FORM_ANGLE && form != CFILL_FORM_RANDOM);
-	changed |= cfx_set_visible(props, "angle", form != CFILL_FORM_RANDOM);
+	/* a circle that is not stretched looks the same at every angle */
+	changed |= cfx_set_visible(props, "angle",
+				   form != CFILL_FORM_RANDOM &&
+					   (form != CFILL_FORM_CIRCLE || obs_data_get_bool(settings, "stretch")));
 	changed |= cfx_set_visible(props, "stretch", shaped);
 	changed |= cfx_set_visible(props, "sides", form == CFILL_FORM_POLYGON || form == CFILL_FORM_STAR);
 	changed |= cfx_set_visible(props, "inner", form == CFILL_FORM_STAR);
@@ -386,6 +389,7 @@ static obs_properties_t *cfill_properties(void *data, void *type_data)
 	cfill_add_slider(props, "inner", "Constellations.Fill.Inner", 5.0, 95.0, " %");
 	p = obs_properties_add_bool(props, "stretch", T("Stretch"));
 	obs_property_set_long_description(p, T("Stretch.Tooltip"));
+	obs_property_set_modified_callback(p, cfill_modified);
 	cfill_add_slider(props, "origin_x", "Constellations.Fill.CenterX", -50.0, 150.0, " %");
 	cfill_add_slider(props, "origin_y", "Constellations.Fill.CenterY", -50.0, 150.0, " %");
 

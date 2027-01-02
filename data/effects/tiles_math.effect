@@ -367,10 +367,12 @@ Cell resolve_tile(float2 q)
  * Shape Fill and Dissolve order their tiles by a forming shape around the
  * origin instead: its gauge, 0 at the origin and growing outwards, level along
  * every outline of the shape. dir_vec turns the shape and form.xy stretches it
- * to the canvas aspect. 5 is a rectangle, 6 an ellipse, and 7 a star of form.z
- * points whose inner corners sit at form.w of its radius - a regular polygon
- * when that is cos(pi / points). tiles_form_gauge() in src/tiles-math.c is
- * the same arithmetic, which is how the CPU finds the range.
+ * to the canvas aspect. 5 is a rectangle, 6 an ellipse, and 7 a star standing
+ * on a point: form.z is half the angle between two points and form.w how
+ * steeply an edge falls away from its point, both worked out once on the CPU by
+ * tiles_star_form() - a regular polygon when the slope is tan(form.z).
+ * tiles_form_gauge() in src/tiles-math.c is the same arithmetic, which is how
+ * the CPU finds the range.
  */
 float form_gauge(float2 d)
 {
@@ -382,13 +384,12 @@ float form_gauge(float2 d)
 	if (direction == 6 || r < 1e-6)
 		return r;
 
-	/* fold onto half a point: 0 along the tip, h along the inner corner */
-	float h = 3.14159265 / form.z;
-	float a = atan2(p.y, p.x) + h;
-	float phi = abs(a - 2.0 * h * floor(a / (2.0 * h)) - h);
-	float k = form.w * sin(h);
+	/* fold onto half a point, measured from straight up: 0 along the
+	 * tip, form.z along the inner corner */
+	float a = atan2(p.x, -p.y) + form.z;
+	float phi = abs(a - 2.0 * form.z * floor(a / (2.0 * form.z)) - form.z);
 
-	return (cos(phi) * k + sin(phi) * (1.0 - form.w * cos(h))) * r / k;
+	return (cos(phi) + sin(phi) * form.w) * r;
 }
 
 /*

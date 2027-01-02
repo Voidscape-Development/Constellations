@@ -102,11 +102,14 @@ void tiles_sweep_extent(int direction, float angle, float origin_x, float origin
 
 /*
  * The forming shapes of Shape Fill and Dissolve. `dir` is the cos and sin of
- * the shape's rotation and `form` its x and y stretch, its points and its
- * inner radius, as the effect's dir_vec and form. The gauge mirrors the
- * effect's form_gauge(); the extent is the largest gauge on the canvas grown
+ * the shape's rotation and `form` its x and y stretch followed by the star's
+ * two terms, as the effect's dir_vec and form. tiles_star_form() fills those
+ * two in for a star with `points` points whose inner corners sit at `inner` of
+ * its radius; cos(pi / points) or more makes it a regular polygon. The gauge
+ * mirrors the effect's form_gauge(); the extent is the largest gauge on the canvas grown
  * by `pad`, which is the span the sweep has to cover.
  */
+void tiles_star_form(float points, float inner, float form[4]);
 float tiles_form_gauge(int direction, const float dir[2], const float form[4], float dx, float dy);
 float tiles_form_extent(int direction, const float dir[2], const float form[4], float origin_x, float origin_y,
 			float cx, float cy, float pad);

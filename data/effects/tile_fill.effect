@@ -66,10 +66,13 @@ float4 PSFill(VertData v_in) : TARGET
 
 	// SampleLevel throughout: the fetches sit behind branches, which only
 	// hold when they need no gradients (see tiles_transition.effect)
-	if (content > 2.5)
-		return tile_grouted(tile, tile_colour(tile)) * tile.cov;
-	if (content < 0.5)
-		return lerp(image.SampleLevel(textureSampler, uv, 0.0), tile_grouted(tile, tile_colour(tile)), tile.cov);
+	if (content > 2.5 || content < 0.5) {
+		// premultiplied over, so see-through tiles and grout show the source
+		float4 tiles = tile_grouted(tile, tile_colour(tile)) * tile.cov;
+		if (content > 2.5)
+			return tiles;
+		return tiles + image.SampleLevel(textureSampler, uv, 0.0) * (1.0 - tiles.a);
+	}
 	if (tile.cov <= 0.0)
 		return float4(0.0, 0.0, 0.0, 0.0);
 	if (content > 1.5) {

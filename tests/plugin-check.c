@@ -482,13 +482,16 @@ static void check_shape_fill(void)
 		if (!filter)
 			continue;
 		obs_source_filter_add(scene_a, filter);
-		for (int full = 0; full < 2; full++) {
-			obs_data_set_double(s, "progress", full ? 100.0 : 0.0);
+		/* outside in: halfway, the outer three quarters have had their turn */
+		for (int step = 0; step <= 2; step++) {
+			double want = step == 1 ? (reveal ? 0.75 : 0.25) : (step == 2) == reveal ? 1.0 : 0.0;
+
+			obs_data_set_double(s, "progress", step * 50.0);
 			obs_source_update(filter, s);
 			render_source(scene_a);
 			red = share_of(255, 0, 0);
-			check(full == reveal ? red > 0.999 : red == 0.0, "%s: %.4f of the source shows at %d%%", id,
-			      red, full * 100);
+			check(red > want - 0.15 && red < want + 0.15 && (step == 1 || red == want),
+			      "%s: %.4f of the source shows at %d%%, expected %.2f", id, red, step * 50, want);
 		}
 		obs_source_filter_remove(scene_a, filter);
 		obs_source_release(filter);

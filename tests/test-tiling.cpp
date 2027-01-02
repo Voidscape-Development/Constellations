@@ -593,8 +593,7 @@ static void test_forms_complete(void)
 {
 	const float origins[][2] = {{960.0f, 540.0f}, {0.0f, 0.0f}, {-600.0f, 300.0f}, {2400.0f, 1300.0f}};
 	/* direction, points, inner radius: rectangle, ellipse, diamond, hexagon, two stars */
-	const float forms[][3] = {{5, 0, 0},          {6, 0, 0},     {7, 4, 0.7071068f},
-				  {7, 6, 0.8660254f}, {7, 5, 0.45f}, {7, 9, 0.2f}};
+	const float forms[][3] = {{5, 0, 0}, {6, 0, 0}, {7, 4, 1.0f}, {7, 6, 1.0f}, {7, 5, 0.45f}, {7, 9, 0.2f}};
 	const float angles[] = {0.0f, 33.0f, 214.0f};
 
 	for (int shape = 0; shape < TILES_SHAPE_COUNT; shape += 3) {
@@ -603,9 +602,11 @@ static void test_forms_complete(void)
 				for (float angle : angles) {
 					const float dir[2] = {cosf(angle * (float)M_PI / 180.0f),
 							      sinf(angle * (float)M_PI / 180.0f)};
-					const float form[4] = {1080.0f / 1920.0f, 1.0f, f[1], f[2]};
+					float form[4] = {1080.0f / 1920.0f, 1.0f, 0.0f, 0.0f};
 					float lowest = FLT_MAX, highest = -FLT_MAX, drift = 0.0f, extent;
 
+					if (f[1] > 0.0f)
+						tiles_star_form(f[1], f[2], form);
 					use(make_grid(shape, 96.0f, o[0], o[1], 0.0f));
 					extent = tiles_form_extent((int)f[0], dir, form, o[0], o[1], 1920.0f, 1080.0f,
 								   tiles_circumradius(shape, 96.0f));

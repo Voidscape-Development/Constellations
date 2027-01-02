@@ -124,21 +124,29 @@ float tiles_form_gauge(int direction, const float dir[2], const float form[4], f
 	if (direction == TILES_DIR_ELLIPSE || r < 1e-6f)
 		return r;
 
-	float h = 3.14159265f / form[2];
-	float a = atan2f(y, x) + h;
-	float phi = fabsf(a - 2.0f * h * floorf(a / (2.0f * h)) - h);
-	float k = form[3] * sinf(h);
+	float a = atan2f(x, -y) + form[2];
+	float phi = fabsf(a - 2.0f * form[2] * floorf(a / (2.0f * form[2])) - form[2]);
 
-	return (cosf(phi) * k + sinf(phi) * (1.0f - form[3] * cosf(h))) * r / k;
+	return (cosf(phi) + sinf(phi) * form[3]) * r;
+}
+
+void tiles_star_form(float points, float inner, float form[4])
+{
+	float h = 3.14159265f / points;
+
+	/* past cos(h) the inner corners would stick out beyond the edges */
+	inner = fminf(inner, cosf(h));
+	form[2] = h;
+	form[3] = (1.0f - inner * cosf(h)) / (inner * sinf(h));
 }
 
 float tiles_form_extent(int direction, const float dir[2], const float form[4], float origin_x, float origin_y,
 			float cx, float cy, float pad)
 {
 	/* A gauge grows along every ray from the origin, so its largest value
-	 * is on the rim. The convex shapes peak at a corner; a star can peak
-	 * anywhere along an edge, hence the walk. */
-	const int steps = 256;
+	 * is on the rim. The convex shapes peak at a corner, which one step
+	 * visits; a star can peak anywhere along an edge, hence the walk. */
+	const int steps = (direction == TILES_DIR_STAR && form[3] > tanf(form[2]) * 1.0001f) ? 256 : 1;
 	float x0 = -pad - origin_x, x1 = cx + pad - origin_x;
 	float y0 = -pad - origin_y, y1 = cy + pad - origin_y;
 	float best = 1.0f;
