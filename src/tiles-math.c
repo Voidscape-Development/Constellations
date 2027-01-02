@@ -113,6 +113,48 @@ void tiles_sweep_extent(int direction, float angle, float origin_x, float origin
 	}
 }
 
+float tiles_form_gauge(int direction, const float dir[2], const float form[4], float dx, float dy)
+{
+	float x = (dx * dir[0] + dy * dir[1]) * form[0];
+	float y = (dy * dir[0] - dx * dir[1]) * form[1];
+	float r = sqrtf(x * x + y * y);
+
+	if (direction == TILES_DIR_RECT)
+		return fmaxf(fabsf(x), fabsf(y));
+	if (direction == TILES_DIR_ELLIPSE || r < 1e-6f)
+		return r;
+
+	float h = 3.14159265f / form[2];
+	float a = atan2f(y, x) + h;
+	float phi = fabsf(a - 2.0f * h * floorf(a / (2.0f * h)) - h);
+	float k = form[3] * sinf(h);
+
+	return (cosf(phi) * k + sinf(phi) * (1.0f - form[3] * cosf(h))) * r / k;
+}
+
+float tiles_form_extent(int direction, const float dir[2], const float form[4], float origin_x, float origin_y,
+			float cx, float cy, float pad)
+{
+	/* A gauge grows along every ray from the origin, so its largest value
+	 * is on the rim. The convex shapes peak at a corner; a star can peak
+	 * anywhere along an edge, hence the walk. */
+	const int steps = 256;
+	float x0 = -pad - origin_x, x1 = cx + pad - origin_x;
+	float y0 = -pad - origin_y, y1 = cy + pad - origin_y;
+	float best = 1.0f;
+
+	for (int i = 0; i <= steps; i++) {
+		float x = x0 + (x1 - x0) * (float)i / (float)steps;
+		float y = y0 + (y1 - y0) * (float)i / (float)steps;
+
+		best = fmaxf(best, tiles_form_gauge(direction, dir, form, x, y0));
+		best = fmaxf(best, tiles_form_gauge(direction, dir, form, x, y1));
+		best = fmaxf(best, tiles_form_gauge(direction, dir, form, x0, y));
+		best = fmaxf(best, tiles_form_gauge(direction, dir, form, x1, y));
+	}
+	return best;
+}
+
 void tiles_wave_fit(float *tile_dur, float *band)
 {
 	float total = 2.0f * *tile_dur + *band;

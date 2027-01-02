@@ -434,6 +434,70 @@ static void check_palette(void)
 	obs_data_release(ps);
 }
 
+/* Shape Fill is empty at 0%, full at 100%, and with a rectangle forming shape
+ * from the outside in it is a centered hole at the canvas's proportions in
+ * between. The filters run the same tiles over a source: Tile Dissolve takes
+ * it away, Shape Fill Filter can reveal it. */
+static void check_shape_fill(void)
+{
+	obs_data_t *s = obs_data_create();
+	obs_source_t *fill, *filter;
+	double red;
+
+	obs_data_set_int(s, "width", CW);
+	obs_data_set_int(s, "height", CH);
+	obs_data_set_int(s, "color", 0xFF00FF00);
+	obs_data_set_int(s, "color_end", 0xFF00FF00);
+	obs_data_set_double(s, "tile_size", 8.0);
+	obs_data_set_double(s, "tile_duration", 1.0);
+	obs_data_set_int(s, "direction", 1);
+	obs_data_set_double(s, "progress", 100.0);
+	fill = obs_source_create("constellations_shape_fill_source", "check fill", s, NULL);
+	check(fill && obs_obj_get_data(fill), "shape fill: could not be created");
+
+	if (fill) {
+		double half;
+
+		render_source(fill);
+		check(share_of(0, 255, 0) > 0.999, "shape fill: only %.4f filled at 100%%", share_of(0, 255, 0));
+
+		obs_data_set_double(s, "progress", 50.0);
+		obs_source_update(fill, s);
+		render_source(fill);
+		half = share_of(0, 255, 0);
+		check(half > 0.6 && half < 0.9, "shape fill: %.4f filled halfway in, expected about 0.75", half);
+
+		obs_data_set_double(s, "progress", 0.0);
+		obs_source_update(fill, s);
+		render_source(fill);
+		check(share_of(0, 255, 0) == 0.0, "shape fill: %.4f filled at 0%%", share_of(0, 255, 0));
+	}
+
+	for (int reveal = 0; reveal < 2; reveal++) {
+		const char *id = reveal ? "constellations_shape_fill_filter" : "constellations_dissolve_filter";
+
+		obs_data_set_int(s, "content", 1);
+		filter = obs_source_create_private(id, "check fill filter", s);
+		check(filter && obs_obj_get_data(filter), "%s: could not be created", id);
+		if (!filter)
+			continue;
+		obs_source_filter_add(scene_a, filter);
+		for (int full = 0; full < 2; full++) {
+			obs_data_set_double(s, "progress", full ? 100.0 : 0.0);
+			obs_source_update(filter, s);
+			render_source(scene_a);
+			red = share_of(255, 0, 0);
+			check(full == reveal ? red > 0.999 : red == 0.0, "%s: %.4f of the source shows at %d%%", id,
+			      red, full * 100);
+		}
+		obs_source_filter_remove(scene_a, filter);
+		obs_source_release(filter);
+	}
+
+	obs_source_release(fill);
+	obs_data_release(s);
+}
+
 /* A 64x64 BMP: a white square on black, which as a silhouette is a square and
  * as a luma wipe changes the middle last. */
 static bool write_mask(const char *path)
@@ -617,6 +681,7 @@ int main(int argc, char **argv)
 	check_cover_hold();
 #endif
 	check_palette();
+	check_shape_fill();
 
 	if (write_mask(mask_path))
 		check_matte_images(mask_path);

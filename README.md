@@ -16,6 +16,8 @@ Animated pattern backgrounds, borders, overlays and scene transitions for [OBS S
 | **Matte Cutout Transition** | Transition | One big shape cuts the outgoing scene away, with optional border, echo bands and glow for a stinger look. |
 | **Constellations Palette** | Source | A shared background and five colors that other sources and transitions can follow. It can drift to a night set with the local clock. |
 | **Tile Mosaic** | Filter | Redraws a source as flat tiles on any of the tiling transition's lattices, with grout and bevel. |
+| **Shape Fill** | Source and filter | Tiles on the tiling transition's lattices fill in along a forming shape (rectangle, circle, diamond, polygon, star, directional, mirrored or random) around a center point, inside out or outside in, as a Progress setting goes from 0 to 100%. As a filter the tiles can be color over the source or windows onto it. |
+| **Tile Dissolve** | Filter | Removes a source tile by tile, cropping or shrinking it, in the same forming-shape order as Shape Fill. |
 | **Text Crawl Transition** | Transition | Ticker bars carrying your text slide along staggered rows, wiping to the incoming scene behind them. |
 | **Text Cover Transition** | Transition | Full lines of your text slide in to cover the screen, hold while the scenes swap, and slide out the other side. |
 

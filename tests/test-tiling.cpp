@@ -53,6 +53,7 @@ float2 origin_px;
 float2 grid_rot;
 float2 dir_vec;
 float2 dir_range;
+float4 form;
 float4 color_a;
 float4 color_b;
 float progress;
@@ -583,6 +584,64 @@ static void test_sweep_completes(void)
 	}
 }
 
+/* The forming shapes of Shape Fill and Dissolve make the same promise, inside
+ * out and outside in, and the range they get it from is worked out on the CPU
+ * by a mirror of the effect's gauge. */
+static void test_forms_complete(void)
+{
+	const float origins[][2] = {{960.0f, 540.0f}, {0.0f, 0.0f}, {-600.0f, 300.0f}, {2400.0f, 1300.0f}};
+	/* direction, points, inner radius: rectangle, ellipse, diamond, hexagon, two stars */
+	const float forms[][3] = {{5, 0, 0},          {6, 0, 0},     {7, 4, 0.7071068f},
+				  {7, 6, 0.8660254f}, {7, 5, 0.45f}, {7, 9, 0.2f}};
+	const float angles[] = {0.0f, 33.0f, 214.0f};
+
+	for (int shape = 0; shape < TILES_SHAPE_COUNT; shape += 3) {
+		for (const float *f : forms) {
+			for (const float *o : origins) {
+				for (float angle : angles) {
+					const float dir[2] = {cosf(angle * (float)M_PI / 180.0f),
+							      sinf(angle * (float)M_PI / 180.0f)};
+					const float form[4] = {1080.0f / 1920.0f, 1.0f, f[1], f[2]};
+					float lowest = FLT_MAX, highest = -FLT_MAX, drift = 0.0f, extent;
+
+					use(make_grid(shape, 96.0f, o[0], o[1], 0.0f));
+					extent = tiles_form_extent((int)f[0], dir, form, o[0], o[1], 1920.0f, 1080.0f,
+								   tiles_circumradius(shape, 96.0f));
+					effect::direction = (int)f[0];
+					effect::dir_vec = float2(dir[0], dir[1]);
+					effect::form = hlsl::float4(form[0], form[1], form[2], form[3]);
+					effect::dir_range = float2(extent, -extent);
+
+					for (float py = 0.0f; py <= 1080.0f; py += 9.0f) {
+						for (float px = 0.0f; px <= 1920.0f; px += 9.0f) {
+							Cell cell = effect::resolve_tile(
+								effect::to_lattice(float2(px, py)));
+							float2 c =
+								effect::from_lattice(cell.centre) - effect::origin_px;
+							float g = effect::form_gauge(c);
+							float d = effect::sweep_position(c + effect::origin_px);
+
+							drift = fmaxf(drift,
+								      fabsf(g - tiles_form_gauge((int)f[0], dir, form,
+												 c.x, c.y)));
+							lowest = fminf(lowest, d);
+							highest = fmaxf(highest, d);
+						}
+					}
+
+					check(drift <= extent * 1e-4f,
+					      "form %g/%g: the CPU gauge is %.3f px off the effect's", f[0], f[1],
+					      drift);
+					check(lowest >= -1e-4f && highest <= 1.0f + 1e-4f,
+					      "form %g/%g at %.0f deg from origin %.0f/%.0f puts a tile at %.4f..%.4f, "
+					      "outside 0..1",
+					      f[0], f[1], angle, o[0], o[1], lowest, highest);
+				}
+			}
+		}
+	}
+}
+
 /* Cover has to be completely opaque either side of the halfway point, where
  * the scenes are swapped underneath it - for every tile, both ways out. */
 static void test_cover_is_opaque_at_the_switch(void)
@@ -746,6 +805,7 @@ int main(void)
 	test_circumradius_covers_the_tile();
 	test_ramp_matches_the_metric();
 	test_sweep_completes();
+	test_forms_complete();
 	test_cover_is_opaque_at_the_switch();
 	test_wave_fits_the_sweep();
 	test_growth_is_evenly_paced();

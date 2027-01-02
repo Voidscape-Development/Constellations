@@ -1,0 +1,86 @@
+// Constellations - Shape Fill and Dissolve
+// (c) 2026 Eion Dailey - GPLv2+
+//
+// The tiling transition's lattice, driven by a progress value rather than a
+// scene switch. Shape Fill grows tiles in (mode 1) and Dissolve shrinks the
+// source away tile by tile (mode 3); the order they go in follows a forming
+// shape around the origin - see form_gauge() in tiles_math.effect.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+
+uniform float2 canvas;
+// 0 color tiles over the source, 1 the source cropped to the tiles, 2 the
+// source scaled into them, 3 color tiles on their own
+uniform float content;
+
+uniform float2 origin_px;
+uniform float2 grid_rot;
+uniform float2 dir_vec;
+uniform float2 dir_range;
+uniform float4 form;
+uniform float4 color_a; // premultiplied linear
+uniform float4 color_b;
+uniform float progress;
+uniform float tile_px;
+uniform float edge;
+uniform float tile_dur;
+uniform float band;
+uniform float randomness;
+uniform float variation;
+uniform int easing;
+uniform int mode;
+uniform int shape;
+uniform int direction;
+uniform bool invert;
+uniform bool reverse_exit;
+
+sampler_state textureSampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData v_out;
+	v_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	v_out.uv  = v_in.uv;
+	return v_out;
+}
+
+#include "tiles_math.effect"
+
+float4 PSFill(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	Tile tile = best_tile(to_lattice(uv * canvas));
+
+	// SampleLevel throughout: the fetches sit behind branches, which only
+	// hold when they need no gradients (see tiles_transition.effect)
+	if (content > 2.5)
+		return tile_colour(tile) * tile.cov;
+	if (content < 0.5)
+		return lerp(image.SampleLevel(textureSampler, uv, 0.0), tile_colour(tile), tile.cov);
+	if (tile.cov <= 0.0)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	if (content > 1.5) {
+		float2 centre_uv = tile.centre_px / canvas;
+		uv = centre_uv + (uv - centre_uv) / max(tile.s, 0.0001);
+	}
+	return image.SampleLevel(textureSampler, uv, 0.0) * tile.cov;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSFill(v_in);
+	}
+}

@@ -22,6 +22,7 @@ uniform float2 origin_px;
 uniform float2 grid_rot;
 uniform float2 dir_vec;
 uniform float2 dir_range;
+uniform float4 form = {1.0, 1.0, 4.0, 0.5};
 uniform float4 color_a;
 uniform float4 color_b;
 uniform float progress;

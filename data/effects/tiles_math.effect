@@ -364,6 +364,34 @@ Cell resolve_tile(float2 q)
 /* ------------------------------------------------------------------ */
 
 /*
+ * Shape Fill and Dissolve order their tiles by a forming shape around the
+ * origin instead: its gauge, 0 at the origin and growing outwards, level along
+ * every outline of the shape. dir_vec turns the shape and form.xy stretches it
+ * to the canvas aspect. 5 is a rectangle, 6 an ellipse, and 7 a star of form.z
+ * points whose inner corners sit at form.w of its radius - a regular polygon
+ * when that is cos(pi / points). tiles_form_gauge() in src/tiles-math.c is
+ * the same arithmetic, which is how the CPU finds the range.
+ */
+float form_gauge(float2 d)
+{
+	float2 p = float2((d.x * dir_vec.x + d.y * dir_vec.y) * form.x, (d.y * dir_vec.x - d.x * dir_vec.y) * form.y);
+	float r = length(p);
+
+	if (direction == 5)
+		return max(abs(p.x), abs(p.y));
+	if (direction == 6 || r < 1e-6)
+		return r;
+
+	/* fold onto half a point: 0 along the tip, h along the inner corner */
+	float h = 3.14159265 / form.z;
+	float a = atan2(p.y, p.x) + h;
+	float phi = abs(a - 2.0 * h * floor(a / (2.0 * h)) - h);
+	float k = form.w * sin(h);
+
+	return (cos(phi) * k + sin(phi) * (1.0 - form.w * cos(h))) * r / k;
+}
+
+/*
  * Where this tile sits in the sweep: 0 first, 1 last. The ranges are normalised
  * against the whole canvas as seen from the origin, so every tile on the canvas
  * comes out inside 0..1 and an offset origin still finishes them all inside the
@@ -374,6 +402,9 @@ float sweep_position(float2 centre_px)
 {
 	float2 d = centre_px - origin_px;
 
+	/* outside in is a negative span counted back from the far end */
+	if (direction >= 5)
+		return (form_gauge(d) - dir_range.x) / dir_range.y;
 	if (direction == 0)
 		return length(d) / dir_range.y;
 	if (direction == 1)
