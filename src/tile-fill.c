@@ -46,6 +46,8 @@ struct cfill_type {
 enum {
 	P_CANVAS,
 	P_CONTENT,
+	P_FILL_TEX,
+	P_FILL_SCALE,
 	P_ORIGIN,
 	P_GRID_ROT,
 	P_DIR_VEC,
@@ -72,9 +74,10 @@ enum {
 };
 
 static const char *const param_names[] = {
-	"canvas",  "content",     "origin_px", "grid_rot", "dir_vec",  "dir_range", "form",       "color_a",
-	"color_b", "progress",    "tile_px",   "edge",     "tile_dur", "band",      "randomness", "variation",
-	"grout",   "grout_color", "easing",    "mode",     "shape",    "direction", "invert",     "reverse_exit",
+	"canvas",    "content", "fill_tex",   "fill_scale", "origin_px",    "grid_rot",    "dir_vec",
+	"dir_range", "form",    "color_a",    "color_b",    "progress",     "tile_px",     "edge",
+	"tile_dur",  "band",    "randomness", "variation",  "grout",        "grout_color", "easing",
+	"mode",      "shape",   "direction",  "invert",     "reverse_exit",
 };
 _Static_assert(OBS_COUNTOF(param_names) == P_COUNT, "param_names must list every P_ uniform");
 
@@ -93,6 +96,7 @@ struct cfill_config {
 	bool outside_in, stretch;
 	float tile_px, grid_rot, angle, inner, origin_x, origin_y, progress, tile_dur, randomness, variation, grout_px;
 	uint32_t width, height, color_a, color_b, grout_color;
+	char tile_source[64]; /* UUID, empty for plain color tiles */
 };
 
 struct cfill {
@@ -101,6 +105,7 @@ struct cfill {
 	struct cfx_effect fx;
 	pthread_mutex_t mutex;
 	struct cfill_config cfg;
+	struct cfx_child child; /* the Tile Source */
 };
 
 static const char *cfill_get_name(void *type_data)
@@ -137,6 +142,8 @@ static void cfill_update(void *data, obs_data_t *settings)
 		.color_a = (uint32_t)obs_data_get_int(settings, "color"),
 		.color_b = (uint32_t)obs_data_get_int(settings, "color_end"),
 	};
+	if (c.content == CFILL_COLOR_OVER || c.content == CFILL_COLOR_ONLY)
+		snprintf(c.tile_source, sizeof(c.tile_source), "%s", obs_data_get_string(settings, "tile_source"));
 	pthread_mutex_lock(&s->mutex);
 	s->cfg = c;
 	pthread_mutex_unlock(&s->mutex);
@@ -159,6 +166,7 @@ static void *cfill_create(obs_data_t *settings, obs_source_t *source)
 static void cfill_destroy(void *data)
 {
 	struct cfill *s = data;
+	cfx_child_free(&s->child);
 	cfx_effect_free(&s->fx);
 	pthread_mutex_destroy(&s->mutex);
 	bfree(s);
@@ -170,6 +178,17 @@ static struct cfill_config cfill_snapshot(struct cfill *s)
 	struct cfill_config c = s->cfg;
 	pthread_mutex_unlock(&s->mutex);
 	return c;
+}
+
+/* A filter is shown when the source it is on is. */
+static void cfill_tick(void *data, float seconds)
+{
+	UNUSED_PARAMETER(seconds);
+	struct cfill *s = data;
+	struct cfill_config c = cfill_snapshot(s);
+	obs_source_t *owner = s->kind == CFILL_SOURCE ? s->self : obs_filter_get_parent(s->self);
+	cfx_child_sync(&s->child, owner, c.tile_source, owner && obs_source_showing(owner),
+		       owner && obs_source_active(owner));
 }
 
 static void cfill_set_int(const struct cfx_effect *fx, size_t i, int v)
@@ -185,7 +204,8 @@ static void cfill_set_color(const struct cfx_effect *fx, size_t i, uint32_t rgba
 	cfx_set_vec4f(fx, i, v.x * v.w, v.y * v.w, v.z * v.w, v.w);
 }
 
-static void cfill_set_uniforms(const struct cfill *s, const struct cfill_config *c, float w, float h)
+static void cfill_set_uniforms(const struct cfill *s, const struct cfill_config *c, float w, float h,
+			       gs_texture_t *fill)
 {
 	const struct cfx_effect *fx = &s->fx;
 	float ox = c->origin_x * w, oy = c->origin_y * h;
@@ -221,6 +241,11 @@ static void cfill_set_uniforms(const struct cfill *s, const struct cfill_config 
 
 	cfx_set_vec2(fx, P_CANVAS, w, h);
 	cfx_set_float(fx, P_CONTENT, (float)c->content);
+	float fill_scale[2];
+	cfx_cover_scale(fill, w, h, fill_scale);
+	cfx_set_vec2(fx, P_FILL_SCALE, fill_scale[0], fill_scale[1]);
+	if (fx->params[P_FILL_TEX])
+		gs_effect_set_texture_srgb(fx->params[P_FILL_TEX], fill);
 	cfx_set_vec2(fx, P_ORIGIN, ox, oy);
 	cfx_set_vec2(fx, P_GRID_ROT, cosf(c->grid_rot), sinf(c->grid_rot));
 	cfx_set_vec2(fx, P_DIR_VEC, dir[0], dir[1]);
@@ -258,7 +283,7 @@ static void cfill_source_render(void *data, gs_effect_t *effect)
 	if (!s->fx.effect || c.width == 0 || c.height == 0 || c.progress <= 0.0f)
 		return;
 
-	cfill_set_uniforms(s, &c, (float)c.width, (float)c.height);
+	cfill_set_uniforms(s, &c, (float)c.width, (float)c.height, cfx_child_render(&s->child));
 	struct cfx_draw_state st;
 	cfx_draw_begin(&st);
 	while (gs_effect_loop(s->fx.effect, "Draw"))
@@ -286,9 +311,10 @@ static void cfill_filter_render(void *data, gs_effect_t *effect)
 	}
 	if (tiles <= 0.0f)
 		return;
+	gs_texture_t *fill = cfx_child_render(&s->child);
 	if (!cfx_filter_begin(s->self, OBS_NO_DIRECT_RENDERING))
 		return;
-	cfill_set_uniforms(s, &c, (float)w, (float)h);
+	cfill_set_uniforms(s, &c, (float)w, (float)h, fill);
 	obs_source_process_filter_end(s->self, s->fx.effect, w, h);
 }
 
@@ -315,6 +341,7 @@ static bool cfill_modified(obs_properties_t *props, obs_property_t *p, obs_data_
 	int form = (int)obs_data_get_int(settings, "form");
 	bool shaped = form >= CFILL_FORM_CIRCLE && form <= CFILL_FORM_STAR;
 	bool colored = obs_data_get_int(settings, "content") == CFILL_COLOR_OVER;
+	bool flat = colored && !*obs_data_get_string(settings, "tile_source");
 	bool changed = cfx_set_visible(props, "direction", form != CFILL_FORM_ANGLE && form != CFILL_FORM_RANDOM);
 	/* a circle that is not stretched looks the same at every angle */
 	changed |= cfx_set_visible(props, "angle",
@@ -326,9 +353,10 @@ static bool cfill_modified(obs_properties_t *props, obs_property_t *p, obs_data_
 	changed |= cfx_set_visible(props, "origin_x", form != CFILL_FORM_RANDOM);
 	changed |= cfx_set_visible(props, "origin_y", form != CFILL_FORM_RANDOM);
 	changed |= cfx_set_visible(props, "randomness", form != CFILL_FORM_RANDOM);
-	changed |= cfx_set_visible(props, "color", colored);
-	changed |= cfx_set_visible(props, "color_end", colored);
-	changed |= cfx_set_visible(props, "variation", colored);
+	changed |= cfx_set_visible(props, "tile_source", colored);
+	changed |= cfx_set_visible(props, "color", flat);
+	changed |= cfx_set_visible(props, "color_end", flat);
+	changed |= cfx_set_visible(props, "variation", flat);
 	return changed;
 }
 
@@ -342,7 +370,7 @@ static obs_property_t *cfill_add_slider(obs_properties_t *props, const char *key
 
 static obs_properties_t *cfill_properties(void *data, void *type_data)
 {
-	UNUSED_PARAMETER(data);
+	struct cfill *s = data;
 	enum cfill_kind kind = ((const struct cfill_type *)type_data)->kind;
 	obs_properties_t *props = obs_properties_create();
 	obs_property_t *p;
@@ -394,6 +422,11 @@ static obs_properties_t *cfill_properties(void *data, void *type_data)
 	cfill_add_slider(props, "origin_y", "Constellations.Fill.CenterY", -50.0, 150.0, " %");
 
 	if (kind != CFILL_DISSOLVE) {
+		p = obs_properties_add_list(props, "tile_source", T("TileSource"), OBS_COMBO_TYPE_LIST,
+					    OBS_COMBO_FORMAT_STRING);
+		cfx_fill_source_list(p, s ? s->self : NULL, s ? obs_filter_get_parent(s->self) : NULL);
+		obs_property_set_long_description(p, T("TileSource.Tooltip"));
+		obs_property_set_modified_callback(p, cfill_modified);
 		obs_properties_add_color_alpha(props, "color", T("Color"));
 		obs_properties_add_color_alpha(props, "color_end", T("ColorEnd"));
 		cfill_add_slider(props, "variation", "Tiles.Variation", 0.0, 100.0, " %");
@@ -446,7 +479,8 @@ static struct cfill_type cfill_types[] = {
 
 #define CFILL_COMMON(k) \
 	.type_data = &cfill_types[k], .get_name = cfill_get_name, .create = cfill_create, .destroy = cfill_destroy, \
-	.update = cfill_update, .get_properties2 = cfill_properties, .get_defaults2 = cfill_defaults
+	.update = cfill_update, .video_tick = cfill_tick, .get_properties2 = cfill_properties, \
+	.get_defaults2 = cfill_defaults
 
 #define CFILL_FILTER_INFO(k, name) \
 	{.id = name, \

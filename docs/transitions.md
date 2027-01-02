@@ -75,6 +75,11 @@ tile still finishes exactly as the transition ends.
 - **Tile Size** — in pixels at your canvas resolution.
 - **Tile Colour** / **Tile Colour (end of sweep)** — tiles fade between the two
   across the sweep. Set both the same for a flat colour.
+- **Tile Source** — Cover and Wave only: a source shown inside the tiles in place
+  of the tile colour. It is laid across the whole canvas, cropped to fit without
+  distortion, and the tiles are windows onto it. Where the source is see-through
+  the tile colour shows, so the scene switch stays hidden. The source only plays
+  while a transition is running.
 - **Grout Width** / **Grout Colour** — Cover and Wave only: a border in the grout
   colour around every tile, so the tiles read as separate pieces even when the
   screen is fully covered.

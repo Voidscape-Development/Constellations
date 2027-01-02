@@ -20,7 +20,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <plugin-support.h>
 
 #include <math.h>
+#include <stdio.h>
+#include <util/threading.h>
 
+#include "common.h"
 #include "tiles-math.h"
 #include "tiles-transition.h"
 #include "transition-common.h"
@@ -40,6 +43,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #define S_VARIATION     "variation"
 #define S_GROUT         "grout"
 #define S_GROUT_COLOR   "grout_color"
+#define S_TILE_SOURCE   "tile_source"
 #define S_TILE_DURATION "tile_duration"
 #define S_STAGGER_OLD   "stagger" /* pre-rename name of S_TILE_DURATION */
 #define S_RANDOMNESS    "randomness"
@@ -58,6 +62,8 @@ struct tiles_info {
 
 	gs_eparam_t *ep_a_tex;
 	gs_eparam_t *ep_b_tex;
+	gs_eparam_t *ep_fill_tex;
+	gs_eparam_t *ep_fill_scale;
 	gs_eparam_t *ep_canvas;
 	gs_eparam_t *ep_origin_px;
 	gs_eparam_t *ep_grid_rot;
@@ -105,6 +111,13 @@ struct tiles_info {
 	bool invert;
 	bool reverse_exit;
 	bool b_tiles;
+
+	/* The Tile Source of cover and wave. It is only shown, and so only
+	 * plays, while a transition runs; `running` is set from whichever
+	 * thread starts or stops one and read on the graphics thread. */
+	char tile_source[64];
+	struct cfx_child child;
+	volatile bool running;
 };
 
 static const char *tiles_get_name(void *type_data)
@@ -148,6 +161,7 @@ static void tiles_update(void *data, obs_data_t *settings)
 	tc_color_from_setting(&tiles->color_a, settings, S_COLOR);
 	tc_color_from_setting(&tiles->color_b, settings, S_COLOR_END);
 	tc_color_from_setting(&tiles->grout_color, settings, S_GROUT_COLOR);
+	snprintf(tiles->tile_source, sizeof(tiles->tile_source), "%s", obs_data_get_string(settings, S_TILE_SOURCE));
 
 	tiles->tile_px = clampf(tiles->tile_px, 4.0f, 4096.0f);
 	tiles->tile_duration = clampf(tiles->tile_duration, 0.01f, 1.0f);
@@ -158,6 +172,8 @@ static void tiles_update(void *data, obs_data_t *settings)
 static const struct tc_param tiles_params[] = {
 	TC_PARAM(struct tiles_info, ep_a_tex, "a_tex"),
 	TC_PARAM(struct tiles_info, ep_b_tex, "b_tex"),
+	TC_PARAM(struct tiles_info, ep_fill_tex, "fill_tex"),
+	TC_PARAM(struct tiles_info, ep_fill_scale, "fill_scale"),
 	TC_PARAM(struct tiles_info, ep_canvas, "canvas"),
 	TC_PARAM(struct tiles_info, ep_origin_px, "origin_px"),
 	TC_PARAM(struct tiles_info, ep_grid_rot, "grid_rot"),
@@ -207,8 +223,29 @@ static void tiles_destroy(void *data)
 {
 	struct tiles_info *tiles = data;
 
+	cfx_child_free(&tiles->child);
 	tc_base_free(&tiles->base);
 	bfree(tiles);
+}
+
+static void tiles_start(void *data)
+{
+	os_atomic_set_bool(&((struct tiles_info *)data)->running, true);
+}
+
+static void tiles_stop(void *data)
+{
+	os_atomic_set_bool(&((struct tiles_info *)data)->running, false);
+}
+
+static void tiles_tick(void *data, float seconds)
+{
+	struct tiles_info *tiles = data;
+	bool solid = tiles->mode == TILES_MODE_COVER || tiles->mode == TILES_MODE_WAVE;
+	bool running = os_atomic_load_bool(&tiles->running);
+
+	UNUSED_PARAMETER(seconds);
+	cfx_child_sync(&tiles->child, tiles->base.source, solid ? tiles->tile_source : "", running, running);
 }
 
 /* ------------------------------------------------------------------ */
@@ -235,6 +272,7 @@ static bool tiles_layout_modified(obs_properties_t *props, obs_property_t *prop,
 	obs_property_set_visible(obs_properties_get(props, S_COLOR), coloured);
 	obs_property_set_visible(obs_properties_get(props, S_COLOR_END), coloured);
 	obs_property_set_visible(obs_properties_get(props, S_VARIATION), coloured);
+	obs_property_set_visible(obs_properties_get(props, S_TILE_SOURCE), solid);
 	obs_property_set_visible(obs_properties_get(props, S_GROUT), solid);
 	obs_property_set_visible(obs_properties_get(props, S_GROUT_COLOR), solid);
 
@@ -294,6 +332,11 @@ static obs_properties_t *tiles_properties(void *data)
 
 	p = obs_properties_add_int_slider(props, S_BAND, T_("Tiles.Band"), 1, 4096, 1);
 	obs_property_int_set_suffix(p, " px");
+
+	p = obs_properties_add_list(props, S_TILE_SOURCE, T_("Tiles.TileSource"), OBS_COMBO_TYPE_LIST,
+				    OBS_COMBO_FORMAT_STRING);
+	cfx_fill_source_list(p, NULL, NULL);
+	obs_property_set_long_description(p, T_("Tiles.TileSource.Description"));
 
 	obs_properties_add_color(props, S_COLOR, T_("Tiles.Color"));
 	obs_properties_add_color(props, S_COLOR_END, T_("Tiles.ColorEnd"));
@@ -383,7 +426,17 @@ static void tiles_callback(void *data, gs_texture_t *a, gs_texture_t *b, float t
 	if (tiles->mode == TILES_MODE_WAVE)
 		tiles_wave_fit(&tile_dur, &band);
 
+	/* before the frame's own state is set: this draws into a texture */
+	gs_texture_t *fill = cfx_child_render(&tiles->child);
+	float fill_scale[2];
+	struct vec2 fill_scale_v;
+
+	cfx_cover_scale(fill, (float)cx, (float)cy, fill_scale);
+	vec2_set(&fill_scale_v, fill_scale[0], fill_scale[1]);
+
 	tc_frame_begin(&frame);
+	tc_set_texture(&frame, tiles->ep_fill_tex, fill);
+	gs_effect_set_vec2(tiles->ep_fill_scale, &fill_scale_v);
 	tc_set_texture(&frame, tiles->ep_a_tex, a);
 	tc_set_texture(&frame, tiles->ep_b_tex, b);
 	tc_set_color(&frame, tiles->ep_color_a, &tiles->color_a);
@@ -438,6 +491,9 @@ struct obs_source_info tiles_transition = {
 	.create = tiles_create,
 	.destroy = tiles_destroy,
 	.update = tiles_update,
+	.video_tick = tiles_tick,
+	.transition_start = tiles_start,
+	.transition_stop = tiles_stop,
 	.video_render = tiles_video_render,
 	.audio_render = tc_audio_render,
 	.get_properties = tiles_properties,

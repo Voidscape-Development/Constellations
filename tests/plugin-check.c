@@ -501,6 +501,39 @@ static void check_shape_fill(void)
 	obs_data_release(s);
 }
 
+/* A Tile Source takes the place of the tile colour, in Shape Fill and in the
+ * cover the tiling transition holds at its halfway point. */
+static void check_tile_source(void)
+{
+	obs_source_t *green = make_scene("tile source", 0xFF00FF00), *fill, *transition;
+	obs_data_t *s = obs_data_create();
+
+	obs_data_set_string(s, "tile_source", obs_source_get_uuid(green));
+	obs_data_set_int(s, "width", CW);
+	obs_data_set_int(s, "height", CH);
+	obs_data_set_double(s, "progress", 100.0);
+	fill = obs_source_create_private("constellations_shape_fill_source", "check tile source", s);
+	if (fill) {
+		render_source(fill);
+		check(share_of(0, 255, 0) > 0.999, "shape fill: only %.4f of a full fill is its tile source",
+		      share_of(0, 255, 0));
+	}
+
+	transition = make_transition("voidscape_tiles_transition", s);
+	if (transition) {
+		begin(transition);
+		render_at(transition, 0.5f);
+		check(share_of(0, 255, 0) > 0.999, "tiles: only %.4f of the cover is its tile source",
+		      share_of(0, 255, 0));
+		obs_transition_set(transition, scene_a);
+	}
+
+	obs_source_release(transition);
+	obs_source_release(fill);
+	obs_source_release(green);
+	obs_data_release(s);
+}
+
 /* A 64x64 BMP: a white square on black, which as a silhouette is a square and
  * as a luma wipe changes the middle last. */
 static bool write_mask(const char *path)
@@ -685,6 +718,7 @@ int main(int argc, char **argv)
 #endif
 	check_palette();
 	check_shape_fill();
+	check_tile_source();
 
 	if (write_mask(mask_path))
 		check_matte_images(mask_path);

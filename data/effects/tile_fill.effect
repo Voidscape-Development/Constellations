@@ -9,11 +9,15 @@
 
 uniform float4x4 ViewProj;
 uniform texture2d image;
+uniform texture2d fill_tex;
 
 uniform float2 canvas;
 // 0 color tiles over the source, 1 the source cropped to the tiles, 2 the
 // source scaled into them, 3 color tiles on their own
 uniform float content;
+// Tile Source: another source laid across the whole canvas, which the color
+// tiles are windows onto. The scale crops it to the canvas; x is 0 with none.
+uniform float2 fill_scale;
 
 uniform float2 origin_px;
 uniform float2 grid_rot;
@@ -59,6 +63,13 @@ VertData VSDefault(VertData v_in)
 
 #include "tiles_math.effect"
 
+float4 tile_inside(Tile tile, float2 uv)
+{
+	if (fill_scale.x > 0.0)
+		return fill_tex.SampleLevel(textureSampler, (uv - 0.5) * fill_scale + 0.5, 0.0);
+	return tile_colour(tile);
+}
+
 float4 PSFill(VertData v_in) : TARGET
 {
 	float2 uv = v_in.uv;
@@ -68,7 +79,7 @@ float4 PSFill(VertData v_in) : TARGET
 	// hold when they need no gradients (see tiles_transition.effect)
 	if (content > 2.5 || content < 0.5) {
 		// premultiplied over, so see-through tiles and grout show the source
-		float4 tiles = tile_grouted(tile, tile_colour(tile)) * tile.cov;
+		float4 tiles = tile_grouted(tile, tile_inside(tile, uv)) * tile.cov;
 		if (content > 2.5)
 			return tiles;
 		return tiles + image.SampleLevel(textureSampler, uv, 0.0) * (1.0 - tiles.a);
