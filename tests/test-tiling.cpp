@@ -56,6 +56,8 @@ float2 dir_range;
 float4 form;
 float4 color_a;
 float4 color_b;
+float4 grout_color;
+float grout;
 float progress;
 float tile_px;
 float edge;
@@ -642,6 +644,43 @@ static void test_forms_complete(void)
 	}
 }
 
+/* Grout is a border inside the tile: it takes the rim of a grown tile and
+ * leaves the middle, and never changes what the tile covers. */
+static void test_grout_stays_inside_the_tile(void)
+{
+	effect::mode = TILES_MODE_KEYHOLE;
+	effect::invert = false;
+	effect::tile_dur = 1.0f;
+	effect::progress = 1.0f;
+	effect::randomness = 0.0f;
+
+	for (int shape = 0; shape < TILES_SHAPE_COUNT; shape++) {
+		use(make_grid(shape, 96.0f, 960.0f, 540.0f, 7.0f));
+		use_sweep(TILES_DIR_INSIDE_OUT, 0.0f, 1920.0f, 1080.0f);
+		effect::edge = tiles_edge_width(shape, 96.0f);
+
+		for (int i = 0; i < 20000; i++) {
+			float2 q = effect::to_lattice(random_pixel());
+			effect::Tile plain, grouted;
+
+			effect::grout = 0.0f;
+			plain = effect::best_tile(q);
+			effect::grout = 0.25f;
+			grouted = effect::best_tile(q);
+
+			check(plain.body == 1.0f && grouted.cov == plain.cov, "%s: grout changed a tile's coverage",
+			      shape_name(shape));
+			if (grouted.metric < 0.5f / grouted.aa && grouted.aa <= 2.0f)
+				check(grouted.body == 1.0f, "%s: grout reaches metric %.3f", shape_name(shape),
+				      grouted.metric);
+			if (grouted.metric > 1.0f - 0.2f * grouted.aa && grouted.metric <= 1.0f)
+				check(grouted.body == 0.0f, "%s: no grout at metric %.3f", shape_name(shape),
+				      grouted.metric);
+		}
+	}
+	effect::grout = 0.0f;
+}
+
 /* Cover has to be completely opaque either side of the halfway point, where
  * the scenes are swapped underneath it - for every tile, both ways out. */
 static void test_cover_is_opaque_at_the_switch(void)
@@ -806,6 +845,7 @@ int main(void)
 	test_ramp_matches_the_metric();
 	test_sweep_completes();
 	test_forms_complete();
+	test_grout_stays_inside_the_tile();
 	test_cover_is_opaque_at_the_switch();
 	test_wave_fits_the_sweep();
 	test_growth_is_evenly_paced();

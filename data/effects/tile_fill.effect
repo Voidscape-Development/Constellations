@@ -4,7 +4,8 @@
 // The tiling transition's lattice, driven by a progress value rather than a
 // scene switch. Shape Fill grows tiles in (mode 1) and Dissolve shrinks the
 // source away tile by tile (mode 3); the order they go in follows a forming
-// shape around the origin - see form_gauge() in tiles_math.effect.
+// shape around the origin - see form_gauge() in tiles_math.effect. Each tile
+// can carry a grout border, transparent for a plain gap.
 
 uniform float4x4 ViewProj;
 uniform texture2d image;
@@ -21,6 +22,7 @@ uniform float2 dir_range;
 uniform float4 form;
 uniform float4 color_a; // premultiplied linear
 uniform float4 color_b;
+uniform float4 grout_color;
 uniform float progress;
 uniform float tile_px;
 uniform float edge;
@@ -28,6 +30,7 @@ uniform float tile_dur;
 uniform float band;
 uniform float randomness;
 uniform float variation;
+uniform float grout;
 uniform int easing;
 uniform int mode;
 uniform int shape;
@@ -64,16 +67,16 @@ float4 PSFill(VertData v_in) : TARGET
 	// SampleLevel throughout: the fetches sit behind branches, which only
 	// hold when they need no gradients (see tiles_transition.effect)
 	if (content > 2.5)
-		return tile_colour(tile) * tile.cov;
+		return tile_grouted(tile, tile_colour(tile)) * tile.cov;
 	if (content < 0.5)
-		return lerp(image.SampleLevel(textureSampler, uv, 0.0), tile_colour(tile), tile.cov);
+		return lerp(image.SampleLevel(textureSampler, uv, 0.0), tile_grouted(tile, tile_colour(tile)), tile.cov);
 	if (tile.cov <= 0.0)
 		return float4(0.0, 0.0, 0.0, 0.0);
 	if (content > 1.5) {
 		float2 centre_uv = tile.centre_px / canvas;
 		uv = centre_uv + (uv - centre_uv) / max(tile.s, 0.0001);
 	}
-	return image.SampleLevel(textureSampler, uv, 0.0) * tile.cov;
+	return tile_grouted(tile, image.SampleLevel(textureSampler, uv, 0.0)) * tile.cov;
 }
 
 technique Draw

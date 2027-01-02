@@ -475,6 +475,7 @@ struct Tile {
 	float metric;
 	float aa;
 	float cov;
+	float body; /* coverage of the tile inside its grout, 1 with none */
 	float s;    /* scale of the shape, 0..1 */
 	float d;    /* sweep order */
 	float h;    /* per tile hash */
@@ -539,6 +540,11 @@ Tile eval_tile(float2 centre_lat, float metric, float aa)
 	tile.on_b = scale.y;
 
 	tile.cov = tile_coverage(metric, tile.s, aa);
+	/* Grout is a border the tile carries and scales with: the outer
+	 * `grout` of its metric, widened per cell like the ramp so it stays
+	 * the same width in pixels across mixed tile sizes. Coverage is
+	 * untouched, so a full tile still closes on its neighbours. */
+	tile.body = (grout > 0.0) ? tile_coverage(metric, tile.s * max(1.0 - grout * aa, 0.0), aa) : 1.0;
 	return tile;
 }
 
@@ -591,4 +597,10 @@ float4 tile_colour(Tile tile)
 	float4 c = lerp(color_a, color_b, tile.d);
 	c.rgb *= 1.0 + (tile.h * 2.0 - 1.0) * variation;
 	return c;
+}
+
+/* What a tile shows: `inside` within its grout, the grout colour around it. */
+float4 tile_grouted(Tile tile, float4 inside)
+{
+	return lerp(grout_color, inside, tile.body);
 }

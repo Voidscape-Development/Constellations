@@ -38,6 +38,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #define S_COLOR         "color"
 #define S_COLOR_END     "color_end"
 #define S_VARIATION     "variation"
+#define S_GROUT         "grout"
+#define S_GROUT_COLOR   "grout_color"
 #define S_TILE_DURATION "tile_duration"
 #define S_STAGGER_OLD   "stagger" /* pre-rename name of S_TILE_DURATION */
 #define S_RANDOMNESS    "randomness"
@@ -70,6 +72,8 @@ struct tiles_info {
 	gs_eparam_t *ep_band;
 	gs_eparam_t *ep_randomness;
 	gs_eparam_t *ep_variation;
+	gs_eparam_t *ep_grout;
+	gs_eparam_t *ep_grout_color;
 	gs_eparam_t *ep_easing;
 	gs_eparam_t *ep_mode;
 	gs_eparam_t *ep_shape;
@@ -92,9 +96,11 @@ struct tiles_info {
 	float tile_duration;
 	float randomness;
 	float variation;
+	float grout_px;
 
 	struct tc_color color_a;
 	struct tc_color color_b;
+	struct tc_color grout_color;
 
 	bool invert;
 	bool reverse_exit;
@@ -133,6 +139,7 @@ static void tiles_update(void *data, obs_data_t *settings)
 	tiles->tile_duration = (float)obs_data_get_double(settings, S_TILE_DURATION) / 100.0f;
 	tiles->randomness = (float)obs_data_get_double(settings, S_RANDOMNESS) / 100.0f;
 	tiles->variation = (float)obs_data_get_double(settings, S_VARIATION) / 100.0f;
+	tiles->grout_px = (float)obs_data_get_double(settings, S_GROUT);
 
 	tiles->invert = obs_data_get_bool(settings, S_INVERT);
 	tiles->reverse_exit = obs_data_get_bool(settings, S_REVERSE_EXIT);
@@ -140,6 +147,7 @@ static void tiles_update(void *data, obs_data_t *settings)
 
 	tc_color_from_setting(&tiles->color_a, settings, S_COLOR);
 	tc_color_from_setting(&tiles->color_b, settings, S_COLOR_END);
+	tc_color_from_setting(&tiles->grout_color, settings, S_GROUT_COLOR);
 
 	tiles->tile_px = clampf(tiles->tile_px, 4.0f, 4096.0f);
 	tiles->tile_duration = clampf(tiles->tile_duration, 0.01f, 1.0f);
@@ -164,6 +172,8 @@ static const struct tc_param tiles_params[] = {
 	TC_PARAM(struct tiles_info, ep_band, "band"),
 	TC_PARAM(struct tiles_info, ep_randomness, "randomness"),
 	TC_PARAM(struct tiles_info, ep_variation, "variation"),
+	TC_PARAM(struct tiles_info, ep_grout, "grout"),
+	TC_PARAM(struct tiles_info, ep_grout_color, "grout_color"),
 	TC_PARAM(struct tiles_info, ep_easing, "easing"),
 	TC_PARAM(struct tiles_info, ep_mode, "mode"),
 	TC_PARAM(struct tiles_info, ep_shape, "shape"),
@@ -211,7 +221,8 @@ static bool tiles_layout_modified(obs_properties_t *props, obs_property_t *prop,
 	int direction = (int)obs_data_get_int(settings, S_DIRECTION);
 	bool b_tiles = obs_data_get_bool(settings, S_B_TILES);
 	bool dissolve = mode == TILES_MODE_CROP_SHRINK || mode == TILES_MODE_SCALE_SHRINK;
-	bool coloured = mode == TILES_MODE_COVER || mode == TILES_MODE_WAVE || (dissolve && b_tiles);
+	bool solid = mode == TILES_MODE_COVER || mode == TILES_MODE_WAVE;
+	bool coloured = solid || (dissolve && b_tiles);
 
 	UNUSED_PARAMETER(prop);
 
@@ -224,6 +235,8 @@ static bool tiles_layout_modified(obs_properties_t *props, obs_property_t *prop,
 	obs_property_set_visible(obs_properties_get(props, S_COLOR), coloured);
 	obs_property_set_visible(obs_properties_get(props, S_COLOR_END), coloured);
 	obs_property_set_visible(obs_properties_get(props, S_VARIATION), coloured);
+	obs_property_set_visible(obs_properties_get(props, S_GROUT), solid);
+	obs_property_set_visible(obs_properties_get(props, S_GROUT_COLOR), solid);
 
 	return true;
 }
@@ -288,6 +301,11 @@ static obs_properties_t *tiles_properties(void *data)
 	p = obs_properties_add_float_slider(props, S_VARIATION, T_("Tiles.Variation"), 0.0, 100.0, 1.0);
 	obs_property_float_set_suffix(p, " %");
 
+	p = obs_properties_add_float_slider(props, S_GROUT, T_("Tiles.Grout"), 0.0, 40.0, 0.25);
+	obs_property_float_set_suffix(p, " px");
+	obs_property_set_long_description(p, T_("Tiles.Grout.Description"));
+	obs_properties_add_color(props, S_GROUT_COLOR, T_("Tiles.GroutColor"));
+
 	p = obs_properties_add_float_slider(props, S_TILE_DURATION, T_("Tiles.TileDuration"), 1.0, 100.0, 1.0);
 	obs_property_float_set_suffix(p, " %");
 	obs_property_set_long_description(p, T_("Tiles.TileDuration.Description"));
@@ -323,6 +341,8 @@ static void tiles_defaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, S_COLOR, 0xFFFFFFFF);
 	obs_data_set_default_int(settings, S_COLOR_END, 0xFFFFFFFF);
 	obs_data_set_default_double(settings, S_VARIATION, 0.0);
+	obs_data_set_default_double(settings, S_GROUT, 0.0);
+	obs_data_set_default_int(settings, S_GROUT_COLOR, 0xFF141010);
 	obs_data_set_default_double(settings, S_TILE_DURATION, 35.0);
 	obs_data_set_default_double(settings, S_RANDOMNESS, 0.0);
 	obs_data_set_default_int(settings, S_BAND, 240);
@@ -368,6 +388,7 @@ static void tiles_callback(void *data, gs_texture_t *a, gs_texture_t *b, float t
 	tc_set_texture(&frame, tiles->ep_b_tex, b);
 	tc_set_color(&frame, tiles->ep_color_a, &tiles->color_a);
 	tc_set_color(&frame, tiles->ep_color_b, &tiles->color_b);
+	tc_set_color(&frame, tiles->ep_grout_color, &tiles->grout_color);
 
 	gs_effect_set_vec2(tiles->ep_canvas, &canvas);
 	gs_effect_set_vec2(tiles->ep_origin_px, &origin);
@@ -384,6 +405,8 @@ static void tiles_callback(void *data, gs_texture_t *a, gs_texture_t *b, float t
 	gs_effect_set_float(tiles->ep_band, band);
 	gs_effect_set_float(tiles->ep_randomness, tiles->randomness);
 	gs_effect_set_float(tiles->ep_variation, tiles->variation);
+	/* the metric runs 0..1 from a tile's centre to its edge, half a tile */
+	gs_effect_set_float(tiles->ep_grout, tiles->grout_px / (tiles->tile_px * 0.5f));
 
 	gs_effect_set_int(tiles->ep_easing, tiles->easing);
 	gs_effect_set_int(tiles->ep_mode, tiles->mode);

@@ -60,6 +60,8 @@ enum {
 	P_BAND,
 	P_RANDOMNESS,
 	P_VARIATION,
+	P_GROUT,
+	P_GROUT_COLOR,
 	P_EASING,
 	P_MODE,
 	P_SHAPE,
@@ -70,9 +72,9 @@ enum {
 };
 
 static const char *const param_names[] = {
-	"canvas",  "content",  "origin_px", "grid_rot",  "dir_vec",  "dir_range",    "form",       "color_a",
-	"color_b", "progress", "tile_px",   "edge",      "tile_dur", "band",         "randomness", "variation",
-	"easing",  "mode",     "shape",     "direction", "invert",   "reverse_exit",
+	"canvas",  "content",     "origin_px", "grid_rot", "dir_vec",  "dir_range", "form",       "color_a",
+	"color_b", "progress",    "tile_px",   "edge",     "tile_dur", "band",      "randomness", "variation",
+	"grout",   "grout_color", "easing",    "mode",     "shape",    "direction", "invert",     "reverse_exit",
 };
 _Static_assert(OBS_COUNTOF(param_names) == P_COUNT, "param_names must list every P_ uniform");
 
@@ -89,8 +91,8 @@ static const char *const form_labels[] = {
 struct cfill_config {
 	int shape, form, easing, content, sides;
 	bool outside_in, stretch;
-	float tile_px, grid_rot, angle, inner, origin_x, origin_y, progress, tile_dur, randomness, variation;
-	uint32_t width, height, color_a, color_b;
+	float tile_px, grid_rot, angle, inner, origin_x, origin_y, progress, tile_dur, randomness, variation, grout_px;
+	uint32_t width, height, color_a, color_b, grout_color;
 };
 
 struct cfill {
@@ -128,6 +130,8 @@ static void cfill_update(void *data, obs_data_t *settings)
 		.tile_dur = fmaxf((float)obs_data_get_double(settings, "tile_duration") / 100.0f, 0.01f),
 		.randomness = (float)obs_data_get_double(settings, "randomness") / 100.0f,
 		.variation = (float)obs_data_get_double(settings, "variation") / 100.0f,
+		.grout_px = (float)obs_data_get_double(settings, "grout"),
+		.grout_color = (uint32_t)obs_data_get_int(settings, "grout_color"),
 		.width = (uint32_t)obs_data_get_int(settings, "width"),
 		.height = (uint32_t)obs_data_get_int(settings, "height"),
 		.color_a = (uint32_t)obs_data_get_int(settings, "color"),
@@ -235,6 +239,9 @@ static void cfill_set_uniforms(const struct cfill *s, const struct cfill_config 
 	cfx_set_float(fx, P_TILE_DUR, c->tile_dur);
 	cfx_set_float(fx, P_RANDOMNESS, c->form == CFILL_FORM_RANDOM ? 1.0f : c->randomness);
 	cfx_set_float(fx, P_VARIATION, c->variation);
+	/* the metric runs 0..1 from a tile's centre to its edge, half a tile */
+	cfx_set_float(fx, P_GROUT, c->grout_px / (c->tile_px * 0.5f));
+	cfill_set_color(fx, P_GROUT_COLOR, c->grout_color);
 	cfill_set_int(fx, P_EASING, c->easing);
 	/* keyhole grows a tile with progress, the dissolves shrink it */
 	cfill_set_int(fx, P_MODE, s->kind == CFILL_DISSOLVE ? TILES_MODE_CROP_SHRINK : TILES_MODE_KEYHOLE);
@@ -273,7 +280,8 @@ static void cfill_filter_render(void *data, gs_effect_t *effect)
 	uint32_t w = target ? obs_source_get_base_width(target) : 0;
 	uint32_t h = target ? obs_source_get_base_height(target) : 0;
 	/* nothing dissolved or drawn over the source yet: leave it untouched */
-	bool idle = c.progress <= 0.0f && (s->kind == CFILL_DISSOLVE || c.content == CFILL_COLOR_OVER);
+	bool idle = c.progress <= 0.0f &&
+		    (c.content == CFILL_COLOR_OVER || (s->kind == CFILL_DISSOLVE && c.grout_px <= 0.0f));
 	if (!s->fx.effect || w == 0 || h == 0 || idle) {
 		obs_source_skip_video_filter(s->self);
 		return;
@@ -387,6 +395,11 @@ static obs_properties_t *cfill_properties(void *data, void *type_data)
 		cfill_add_slider(props, "variation", "Tiles.Variation", 0.0, 100.0, " %");
 	}
 
+	p = obs_properties_add_float_slider(props, "grout", T("Grout"), 0.0, 40.0, 0.25);
+	obs_property_float_set_suffix(p, " px");
+	obs_property_set_long_description(p, T("Grout.Tooltip"));
+	obs_properties_add_color_alpha(props, "grout_color", obs_module_text("Constellations.Mosaic.GroutColor"));
+
 	p = cfill_add_slider(props, "tile_duration", "Tiles.TileDuration", 1.0, 100.0, " %");
 	obs_property_set_long_description(p, T("TileDuration.Tooltip"));
 	cfill_add_slider(props, "randomness", "Tiles.Randomness", 0.0, 100.0, " %");
@@ -416,6 +429,7 @@ static void cfill_defaults(void *type_data, obs_data_t *settings)
 	obs_data_set_default_double(settings, "origin_y", 50.0);
 	obs_data_set_default_int(settings, "color", 0xFFFFFFFF);
 	obs_data_set_default_int(settings, "color_end", 0xFFFFFFFF);
+	obs_data_set_default_int(settings, "grout_color", 0x00000000);
 	obs_data_set_default_double(settings, "tile_duration", 35.0);
 	obs_data_set_default_int(settings, "easing", TILES_EASE_LINEAR);
 }

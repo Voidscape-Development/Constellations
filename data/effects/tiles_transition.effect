@@ -43,6 +43,7 @@ uniform float4 form = {1.0, 1.0, 4.0, 0.5}; /* forming shape, Shape Fill and Dis
 
 uniform float4 color_a;    /* gradient start */
 uniform float4 color_b;    /* gradient end */
+uniform float4 grout_color;
 
 uniform float progress;    /* transition time, 0..1; linear, see ease_order() */
 uniform float tile_px;     /* lattice unit, pixels */
@@ -51,6 +52,7 @@ uniform float tile_dur;    /* per tile animation length, fraction of the sweep *
 uniform float band;        /* wave band thickness, fraction of the sweep */
 uniform float randomness;  /* 0 = ordered sweep, 1 = fully shuffled */
 uniform float variation;   /* per tile brightness jitter */
+uniform float grout;       /* cover and wave: border of each tile, metric units */
 
 uniform int easing;        /* 0 linear, 1 in-out, 2 out; shapes the launch order */
 uniform int mode;          /* 0 cover, 1 keyhole, 2 wave, 3 crop, 4 scale */
@@ -93,7 +95,7 @@ float4 PSTiles(VertData v_in) : TARGET
 	if (mode == 0 || mode == 2) {
 		float4 scene = (tile.on_b > 0.5) ? b_tex.Sample(textureSampler, uv)
 						 : a_tex.Sample(textureSampler, uv);
-		return lerp(scene, tile_colour(tile), tile.cov);
+		return lerp(scene, tile_grouted(tile, tile_colour(tile)), tile.cov);
 	}
 
 	if (mode == 1) {

@@ -136,6 +136,8 @@ static void draw(int mode, int shape, int direction, float t, float angle_deg, f
 	gs_effect_set_float(P("band"), band);
 	gs_effect_set_float(P("randomness"), 0.0f);
 	gs_effect_set_float(P("variation"), 0.0f);
+	gs_effect_set_float(P("grout"), 0.0f);
+	gs_effect_set_vec4(P("grout_color"), &green);
 	gs_effect_set_int(P("easing"), 0); /* linear order, so t maps straight to the sweep */
 	gs_effect_set_int(P("mode"), mode);
 	gs_effect_set_int(P("shape"), shape);

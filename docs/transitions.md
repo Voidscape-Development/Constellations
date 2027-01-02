@@ -75,6 +75,9 @@ tile still finishes exactly as the transition ends.
 - **Tile Size** — in pixels at your canvas resolution.
 - **Tile Colour** / **Tile Colour (end of sweep)** — tiles fade between the two
   across the sweep. Set both the same for a flat colour.
+- **Grout Width** / **Grout Colour** — Cover and Wave only: a border in the grout
+  colour around every tile, so the tiles read as separate pieces even when the
+  screen is fully covered.
 - **Colour Variation** — randomly lightens and darkens each tile so the fill is
   not perfectly flat.
 - **Per-Tile Duration** — how long a single tile's own animation lasts, as a
